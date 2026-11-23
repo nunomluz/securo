@@ -3133,3 +3133,20 @@ export interface AppNotificationList {
   total: number
   unread_count: number
 }
+
+/** Body of `POST /accounts/{id}/refinance`: the new loan that settles the old one. */
+export interface LoanRefinance {
+  name: string
+  institution_name?: string | null
+  date: string
+  payoff_amount?: number | null
+  loan_original_amount?: number | null
+  loan_interest_rate?: number | null
+  loan_rate_period?: LoanRatePeriod | null
+  loan_term_months?: number | null
+  loan_first_payment_date?: string | null
+  loan_amortization?: LoanAmortization | null
+  loan_kind?: LoanKind | null
+  secured_asset_id?: string | null
+  periods?: LoanContractPeriod[]
+}

@@ -40,6 +40,7 @@ import { useCreateTransaction } from '@/hooks/use-create-transaction'
 import { resolveDateFnsLocale } from '@/lib/date-fns-locale'
 import { formatCompactCurrency, formatCurrency } from '@/lib/format'
 import { LoanScheduleCard } from '@/components/loan-schedule-card'
+import { LoanRefinanceDialog } from '@/components/loan-refinance-dialog'
 import { LoanTermsSection } from '@/components/loan-terms-section'
 import {
   AreaChart,
@@ -286,6 +287,7 @@ export default function AccountDetailPage() {
   const isMobile = useIsMobile()
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [refinancing, setRefinancing] = useState(false)
   // The schedule card asks the terms section to open its rate entry on a reset date.
   // Kept with the loan it was asked on, and dropped on leaving it, so neither another
   // loan nor a return to this one replays it.
@@ -1537,6 +1539,21 @@ export default function AccountDetailPage() {
 
       {account.type === 'loan' && (
         <>
+          {canWrite && !account.is_closed && !account.connection_id && (
+            <div className="mb-3 flex justify-end">
+              <Button type="button" size="sm" variant="outline" onClick={() => setRefinancing(true)}>
+                {t('loans.refinanceAction')}
+              </Button>
+              {refinancing && (
+                <LoanRefinanceDialog
+                  accountId={account.id}
+                  currency={account.currency}
+                  locale={locale}
+                  onClose={() => setRefinancing(false)}
+                />
+              )}
+            </div>
+          )}
           <LoanScheduleCard
             accountId={account.id}
             locale={locale}
