@@ -582,3 +582,67 @@ async def test_round_trip_keeps_the_currency_a_budget_was_typed_in(
     )
 
     assert await _budget_rows(session, restored_workspace_id) == [(Decimal("900.00"), "EUR")]
+
+
+async def test_restore_keeps_a_refinanced_loan_whose_parent_comes_later_in_the_archive(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    old_loan = Account(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Old mortgage",
+        type="loan",
+        balance=Decimal("0.00"),
+        currency="USD",
+    )
+    session.add(old_loan)
+    await session.flush()
+    new_loan = Account(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="New mortgage",
+        type="loan",
+        balance=Decimal("1000.00"),
+        currency="USD",
+        refinanced_from_account_id=old_loan.id,
+    )
+    session.add(new_loan)
+    await session.commit()
+    await session.refresh(test_workspace)
+
+    data = await backup_service.build_backup_zip(session, test_workspace)
+    # Put the loan that points at the other one first, as an export may.
+    source = zipfile.ZipFile(io.BytesIO(data))
+    rewritten = io.BytesIO()
+    with zipfile.ZipFile(rewritten, "w") as output:
+        for member in source.namelist():
+            content = source.read(member)
+            if member == "accounts.json":
+                rows = json.loads(content)
+                rows.sort(key=lambda row: row["refinanced_from_account_id"] is None)
+                assert rows[0]["name"] == "New mortgage"
+                content = json.dumps(rows).encode()
+            output.writestr(member, content)
+
+    result = await backup_service.restore_backup_bytes(
+        session,
+        data=rewritten.getvalue(),
+        target_user_id=test_user.id,
+        current_workspace=test_workspace,
+        content=backup_service.BackupContent.both,
+        mode=backup_service.BackupRestoreMode.new_workspace,
+        confirmation=None,
+    )
+
+    restored = {
+        a.name: a
+        for a in (
+            await session.execute(select(Account).where(Account.workspace_id == result.workspace_id))
+        ).scalars()
+    }
+    assert restored["New mortgage"].refinanced_from_account_id == restored["Old mortgage"].id
+    assert restored["Old mortgage"].id != old_loan.id
