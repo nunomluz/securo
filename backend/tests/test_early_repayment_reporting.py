@@ -470,3 +470,24 @@ def test_pnl_fraction_never_goes_below_zero():
     assert pnl_fraction(row("10050.00", Decimal("10000"))) == Decimal("50") / Decimal("10050")
     assert pnl_fraction(row("9000.00", Decimal("10000"))) == Decimal("0")
     assert pnl_fraction(row("9000.00", None)) == Decimal("1")
+
+
+@pytest.mark.asyncio
+async def test_the_transaction_calendar_day_counts_only_the_fee(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    """The calendar sums in Python (floats), a separate path from the SQL ones."""
+    await _early_repayment(client, auth_headers, session, test_user, test_workspace)
+
+    response = await client.get(
+        "/api/transactions/calendar", headers=auth_headers, params={"month": JUNE}
+    )
+
+    assert response.status_code == 200, response.text
+    (day,) = [d for d in response.json()["days"] if d["date"] == "2026-06-02"]
+    assert day["expense"] == 50.0
+    assert day["actual_expense"] == 50.0

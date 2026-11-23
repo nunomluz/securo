@@ -19,6 +19,7 @@ from tests.test_early_repayment_reporting import (  # noqa: F401 -- rerun on Pos
     test_deleting_the_payment_leaves_nothing,
     test_spending_by_category_counts_only_the_fee,
     test_the_income_and_expense_reports_count_only_the_fee,
+    test_the_transaction_calendar_day_counts_only_the_fee,
     test_the_transaction_list_footer_keeps_the_principal_out_of_expenses,
 )
 
