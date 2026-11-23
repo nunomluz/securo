@@ -1529,7 +1529,7 @@ export default function AccountDetailPage() {
       {account.type === 'loan' && (
         <>
           <LoanScheduleCard accountId={account.id} locale={locale} dateLocale={dateLocale} mask={mask} canWrite={canWrite} />
-          <LoanTermsSection accountId={account.id} currency={account.currency} />
+          <LoanTermsSection accountId={account.id} currency={account.currency} dateLocale={dateLocale} />
         </>
       )}
 

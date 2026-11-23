@@ -182,6 +182,17 @@ describe('LoanScheduleCard variable rates', () => {
     expect(await screen.findByText(t('loans.missingRates', { dates: dates.join(', ') }))).toBeInTheDocument()
   })
 
+  it('shows no next reset for a fixed-rate loan', async () => {
+    loanSchedule.mockResolvedValue(
+      schedule({ current_rate: 3.5, current_rate_period: 'yearly_nominal', next_reset_date: null }),
+    )
+
+    renderWithProviders(<LoanScheduleCard {...props} />)
+
+    expect(await screen.findByText(t('loans.currentRate'))).toBeInTheDocument()
+    expect(screen.queryByText(t('loans.nextReset'))).not.toBeInTheDocument()
+  })
+
   it('marks projected rates', async () => {
     loanSchedule.mockResolvedValue(
       schedule({

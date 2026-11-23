@@ -106,6 +106,8 @@ export function LoanScheduleCard({
   )
 
   const missingRates = data.missing_rates ?? []
+  // The schedule only says a rate follows an index through its projections and its gaps.
+  const hasIndexedRate = missingRates.length > 0 || data.installments.some((row) => row.projected_rate)
   if (!data.configured) {
     return (
       <div className="bg-card rounded-xl border border-border shadow-sm p-5 space-y-2 mb-6">
@@ -223,11 +225,14 @@ export function LoanScheduleCard({
               {rateText(data.current_rate)}% {ratePeriodLabel(data.current_rate_period)}
             </span>
           </Metric>
-          <Metric icon={<CalendarClock />} label={t('loans.nextReset')}>
-            <span className="text-lg font-bold tabular-nums text-foreground">
-              {data.next_reset_date ? day(data.next_reset_date) : '—'}
-            </span>
-          </Metric>
+          {/* A fixed loan never resets: no tile rather than "Next reset —". */}
+          {(data.next_reset_date || hasIndexedRate) && (
+            <Metric icon={<CalendarClock />} label={t('loans.nextReset')}>
+              <span className="text-lg font-bold tabular-nums text-foreground">
+                {data.next_reset_date ? day(data.next_reset_date) : '—'}
+              </span>
+            </Metric>
+          )}
         </div>
       )}
       <div className="border-t border-border px-5 py-2">

@@ -325,7 +325,7 @@ function PeriodDialog({
  * indexed to Euribor) and the rates the lender actually charged, which win
  * over the computed ones. Saving either list recomputes the schedule.
  */
-export function LoanTermsSection({ accountId }: { accountId: string; currency: string }) {
+export function LoanTermsSection({ accountId, dateLocale }: { accountId: string; currency: string; dateLocale?: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { canWrite } = useWorkspace()
@@ -390,7 +390,7 @@ export function LoanTermsSection({ accountId }: { accountId: string; currency: s
     saveOverrides.mutate(next)
   }
 
-  const day = (value: string) => new Date(value + 'T00:00:00').toLocaleDateString()
+  const day = (value: string) => new Date(value + 'T00:00:00').toLocaleDateString(dateLocale)
   const periodLabel = (value: string | null | undefined) =>
     t(RATE_PERIODS.find((p) => p.value === value)?.key ?? 'loans.ratePeriodYearlyNominal')
 
