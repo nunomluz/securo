@@ -756,6 +756,9 @@ export interface MortgagePaymentAllocation {
   interest_percentage: number
   historical: boolean
   bank_managed: boolean
+  kind?: 'regular' | 'early_repayment'
+  fee_amount?: number
+  early_effect?: 'reduce_payment' | 'reduce_term' | null
 }
 
 export const mortgagePayments = {
@@ -779,6 +782,9 @@ export const mortgagePayments = {
       loan_account_id: string
       principal_amount: number
       interest_amount: number
+      kind?: 'regular' | 'early_repayment'
+      fee_amount?: number
+      early_effect?: 'reduce_payment' | 'reduce_term'
     }[],
   ) => {
     const { data } = await api.put(`/mortgage-payments/${paymentId}`, { allocations })

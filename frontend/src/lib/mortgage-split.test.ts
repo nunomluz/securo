@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { amountToCents, parseCents } from '@/lib/mortgage-split'
+import { amountToCents, parseCents, partsTotalCents } from '@/lib/mortgage-split'
 
 describe('mortgage split cents', () => {
   it('parses whole and two-decimal amounts into cents', () => {
@@ -21,5 +21,12 @@ describe('mortgage split cents', () => {
     const total = (parseCents('100.00') ?? 0) + (parseCents('132.84') ?? 0)
     expect(total).not.toBe(amountToCents(232.83))
     expect((parseCents('100.00') ?? 0) + (parseCents('132.83') ?? 0)).toBe(amountToCents(232.83))
+  })
+})
+
+describe('mortgage split total with a fee', () => {
+  it('counts principal, interest and fee together', () => {
+    expect(partsTotalCents([{ principal: '200', interest: '30', fee: '20' }])).toBe(25000)
+    expect(partsTotalCents([{ principal: '1', interest: 'x', fee: '' }])).toBeNull()
   })
 })

@@ -15,3 +15,16 @@ export function parseCents(value: string): number | null {
 export function amountToCents(amount: number): number {
   return Math.round(amount * 100)
 }
+
+/** Whole cents of every principal, interest and fee entered, or null when one is malformed. */
+export function partsTotalCents(parts: { principal: string; interest: string; fee: string }[]): number | null {
+  let total = 0
+  for (const part of parts) {
+    for (const value of [part.principal, part.interest, part.fee]) {
+      const cents = parseCents(value)
+      if (cents === null) return null
+      total += cents
+    }
+  }
+  return total
+}
