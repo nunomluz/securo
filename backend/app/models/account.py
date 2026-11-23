@@ -48,6 +48,11 @@ class Account(Base):
     secured_asset_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Loan accounts only: the loan this one paid off when it was refinanced
+    # with another lender.
+    refinanced_from_account_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     balance: Mapped[Decimal] = mapped_column(Numeric(precision=15, scale=2), default=Decimal("0.00"))
     # Loan accounts only: the contract terms, all optional. The payment
     # schedule is computed from them on read (app/services/loan_schedule.py).

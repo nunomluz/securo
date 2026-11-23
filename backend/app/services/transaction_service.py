@@ -2005,7 +2005,12 @@ async def create_transfer(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     data: TransferCreate,
+    commit: bool = True,
 ) -> tuple[Transaction, Transaction]:
+    """Create the two legs of a transfer.
+
+    ``commit=False`` only flushes, for a caller that owns the transaction.
+    """
     if data.from_account_id == data.to_account_id:
         raise ValueError("Cannot transfer to the same account")
 
@@ -2129,6 +2134,9 @@ async def create_transfer(
         if credit_tx.amount and Decimal(str(credit_tx.amount)):
             credit_tx.fx_rate_used = debit_tx.amount_primary / Decimal(str(credit_tx.amount))
 
+    if not commit:
+        await session.flush()
+        return debit_tx, credit_tx
     await session.commit()
     await session.refresh(debit_tx, ["category"])
     await session.refresh(credit_tx, ["category"])

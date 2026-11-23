@@ -527,6 +527,7 @@ def serialize_account(
         "masked_number": acc.masked_number,
         "type": acc.type,
         "secured_asset_id": acc.secured_asset_id,
+        "refinanced_from_account_id": acc.refinanced_from_account_id,
         "balance": acc.balance,
         "currency": acc.currency,
         # Provider balance as reported. Reserves are shown separately and never
@@ -643,7 +644,9 @@ async def create_account(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     data: AccountCreate,
+    commit: bool = True,
 ) -> Account:
+    """Create an account; ``commit=False`` only flushes, for a caller that owns the transaction."""
     await _validate_secured_asset(session, workspace_id, data.type, data.secured_asset_id)
     is_cc = data.type == "credit_card"
     account = Account(
@@ -681,6 +684,9 @@ async def create_account(
         apply_effective_date(opening_tx, account)
         session.add(opening_tx)
 
+    if not commit:
+        await session.flush()
+        return account
     await session.commit()
     await session.refresh(account)
     return account
@@ -1193,7 +1199,7 @@ async def delete_account(session: AsyncSession, account_id: uuid.UUID, workspace
 
 
 async def close_account(
-    session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
+    session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID, commit: bool = True
 ) -> Optional[Account]:
     account = await get_account(session, account_id, workspace_id)
     if not account:
@@ -1211,6 +1217,9 @@ async def close_account(
     # leaving the original entry stranded in "Closed Accounts" with no link
     # back to its connection (issue #90).
 
+    if not commit:
+        await session.flush()
+        return account
     await session.commit()
     await session.refresh(account)
     return account

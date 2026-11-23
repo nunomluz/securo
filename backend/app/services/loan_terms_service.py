@@ -20,10 +20,13 @@ from app.models.loan_rate_override import LoanRateOverride
 from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.reference_rate import ReferenceRate
 from app.models.transaction import Transaction
+from app.core.app_clock import app_today
+from app.schemas.account import AccountCreate
 from app.schemas.loan_terms import (
     LoanContractPeriodInput,
     LoanContractPeriodsReplace,
     LoanRateOverridesReplace,
+    LoanRefinance,
 )
 from app.services.loan_schedule import (
     INDEX_TENOR_MONTHS,
@@ -564,3 +567,88 @@ def next_reset_date(
         if (end is None or candidate < end) and candidate <= last_start:
             return candidate
     return None
+
+
+async def refinance(
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    data: LoanRefinance,
+) -> Optional[Account]:
+    """Move a loan to another lender, in one database transaction.
+
+    A new loan opens with no balance of its own; a transfer from it to the old
+    loan on ``data.date`` is the disbursement that settles the old debt, and
+    the old loan is closed. Returns the new loan, or None when the old one is
+    not a loan in this workspace. Raises ValueError, writing nothing, when the
+    old loan is closed or bank-connected, the date is in the future, the
+    payoff is not the whole debt on that date, or the new terms are invalid.
+    """
+    # Local imports: account_service and transaction_service import this module.
+    from app.schemas.transaction import TransferCreate
+    from app.services import account_service, transaction_service
+
+    old = await account_service.get_account(session, account_id, workspace_id)
+    if old is None:
+        return None
+    if old.type != "loan":
+        raise ValueError("Only a loan can be refinanced")
+    if old.is_closed:
+        raise ValueError("The loan is already closed")
+    if old.connection_id is not None:
+        raise ValueError("A bank-connected loan cannot be refinanced here")
+    if data.date > app_today():
+        raise ValueError("The refinance date cannot be in the future")
+
+    debt = -Decimal(str(await account_service._account_balance_at(session, old.id, data.date, old.currency)))
+    debt = debt.quantize(Decimal("0.01"))
+    if debt <= 0:
+        raise ValueError(f"The loan owes nothing on {data.date.isoformat()}")
+    payoff = debt if data.payoff_amount is None else data.payoff_amount.quantize(Decimal("0.01"))
+    if payoff != debt:
+        verb = "exceeds the debt" if payoff > debt else "must settle the loan"
+        raise ValueError(f"The payoff {verb}: {debt} owed on {data.date.isoformat()}")
+
+    create = AccountCreate(
+        name=data.name,
+        type="loan",
+        balance=Decimal("0.00"),
+        currency=old.currency,
+        secured_asset_id=data.secured_asset_id or old.secured_asset_id,
+        loan_kind=data.loan_kind or old.loan_kind,  # ty: ignore[invalid-argument-type]
+        loan_original_amount=data.loan_original_amount or payoff,
+        loan_interest_rate=data.loan_interest_rate,
+        loan_rate_period=data.loan_rate_period,
+        loan_term_months=data.loan_term_months,
+        loan_first_payment_date=data.loan_first_payment_date,
+        loan_amortization=data.loan_amortization,
+    )
+    notes = f"Lender: {data.institution_name}" if data.institution_name else None
+    try:
+        new = await account_service.create_account(session, workspace_id, user_id, create, commit=False)
+        new.refinanced_from_account_id = old.id
+        await replace_periods(
+            session, new.id, workspace_id, LoanContractPeriodsReplace(periods=data.periods), commit=False
+        )
+        await transaction_service.create_transfer(
+            session,
+            workspace_id,
+            user_id,
+            TransferCreate(
+                from_account_id=new.id,
+                to_account_id=old.id,
+                amount=payoff,
+                date=data.date,
+                description=f"Refinance: {old.name} -> {new.name}",
+                notes=notes,
+            ),
+            commit=False,
+        )
+        await account_service.close_account(session, old.id, workspace_id, commit=False)
+        new_id = new.id
+        await session.commit()
+    except BaseException:
+        await session.rollback()
+        raise
+    return await account_service.get_account(session, new_id, workspace_id)

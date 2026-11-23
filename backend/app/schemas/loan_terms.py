@@ -1,12 +1,13 @@
 """A loan's contract periods and rate overrides (see services/loan_terms_service.py)."""
 
+import uuid
 from datetime import date
 from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.account import LoanAmortization, LoanRatePeriod
+from app.schemas.account import LoanAmortization, LoanKind, LoanRatePeriod
 
 RateType = Literal["fixed", "indexed"]
 # Kept equal to loan_schedule.INDEX_CODES (checked by a test).
@@ -90,3 +91,29 @@ class LoanRateOverrideRead(BaseModel):
 
 class LoanRateOverridesReplace(BaseModel):
     overrides: list[LoanRateOverrideInput] = Field(default_factory=list, max_length=600)
+
+
+class LoanRefinance(BaseModel):
+    """Move a loan to another lender: a new loan whose disbursement settles the old one.
+
+    The new loan takes the old one's currency, kind and secured asset unless
+    the request sets them. The payoff is the old loan's whole debt on ``date``
+    (the default); a refinance that leaves part of it owed is not accepted,
+    because the old loan is closed.
+    """
+
+    name: str = Field(min_length=1)
+    # The lender's name has no home on a manual account; it goes in the notes
+    # of the settling transfer.
+    institution_name: Optional[str] = None
+    date: date
+    payoff_amount: Optional[Decimal] = Field(default=None, gt=0)
+    loan_original_amount: Optional[Decimal] = Field(default=None, gt=0)
+    loan_interest_rate: Optional[Decimal] = Field(default=None, ge=0, le=100)
+    loan_rate_period: Optional[LoanRatePeriod] = None
+    loan_term_months: Optional[int] = Field(default=None, ge=1, le=600)
+    loan_first_payment_date: Optional[date] = None
+    loan_amortization: Optional[LoanAmortization] = None
+    loan_kind: Optional[LoanKind] = None
+    secured_asset_id: Optional[uuid.UUID] = None
+    periods: list[LoanContractPeriodInput] = Field(default_factory=list, max_length=120)
