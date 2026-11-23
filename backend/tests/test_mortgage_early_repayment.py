@@ -62,7 +62,9 @@ async def test_an_early_repayment_posts_only_its_principal(
             MortgagePaymentAllocation.payment_transaction_id == payment.id
         )
     )
+    assert allocation is not None
     entry = await session.get(Transaction, allocation.loan_transaction_id)
+    assert entry is not None
     assert entry.type == "credit"
     assert entry.amount == Decimal("10000.00")
 
