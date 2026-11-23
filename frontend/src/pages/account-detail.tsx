@@ -1549,6 +1549,7 @@ export default function AccountDetailPage() {
                   accountId={account.id}
                   currency={account.currency}
                   locale={locale}
+                  dateLocale={dateLocale}
                   onClose={() => setRefinancing(false)}
                 />
               )}

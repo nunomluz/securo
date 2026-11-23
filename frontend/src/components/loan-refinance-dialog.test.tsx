@@ -7,6 +7,7 @@ import { formatCurrency } from '@/lib/format'
 import { renderWithProviders, t } from '@/test/utils'
 
 const refinance = vi.fn()
+const invalidateFinancialQueries = vi.fn()
 const loanSchedule = vi.fn()
 
 vi.mock('@/lib/api', () => ({
@@ -14,6 +15,10 @@ vi.mock('@/lib/api', () => ({
     loanSchedule: (id: string) => loanSchedule(id),
     refinance: (id: string, body: unknown) => refinance(id, body),
   },
+}))
+
+vi.mock('@/lib/invalidate-queries', () => ({
+  invalidateFinancialQueries: (client: unknown) => invalidateFinancialQueries(client),
 }))
 
 vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
@@ -25,7 +30,7 @@ function renderDialog(onClose = vi.fn()) {
     <Routes>
       <Route
         path="/accounts/:id"
-        element={<LoanRefinanceDialog accountId="old" currency="EUR" locale="en-US" onClose={onClose} />}
+        element={<LoanRefinanceDialog accountId="old" currency="EUR" locale="en-US" dateLocale="en-GB" onClose={onClose} />}
       />
       <Route path="/accounts/new-loan" element={<div>new loan page</div>} />
     </Routes>,
@@ -58,7 +63,7 @@ describe('LoanRefinanceDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: t('loans.refinanceContinue') }))
 
-    expect(await screen.findByText(t('loans.refinanceConfirm', { payoff: money(12345.67), date: '2024-11-01' }))).toBeInTheDocument()
+    expect(await screen.findByText(t('loans.refinanceConfirm', { payoff: money(12345.67), date: '01/11/2024' }))).toBeInTheDocument()
     expect(refinance).not.toHaveBeenCalled()
   })
 
@@ -84,5 +89,7 @@ describe('LoanRefinanceDialog', () => {
       loan_term_months: 240,
     })
     expect(await screen.findByText('new loan page')).toBeInTheDocument()
+    // The refinance records a transfer: every money view refreshes, not only the accounts.
+    expect(invalidateFinancialQueries).toHaveBeenCalledTimes(1)
   })
 })

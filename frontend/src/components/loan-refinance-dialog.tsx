@@ -12,6 +12,7 @@ import { useEffectiveTimezone } from '@/hooks/use-timezone'
 import { accounts } from '@/lib/api'
 import { extractApiError } from '@/lib/api-errors'
 import { todayInTimezone } from '@/lib/date-utils'
+import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
 import { formatCurrency } from '@/lib/format'
 import type { LoanAmortization, LoanRatePeriod, LoanRefinance } from '@/types'
 
@@ -34,11 +35,14 @@ export function LoanRefinanceDialog({
   accountId,
   currency,
   locale,
+  dateLocale,
   onClose,
 }: {
   accountId: string
   currency: string
   locale: string
+  /** The app's date locale, for the date in the confirmation. */
+  dateLocale?: string
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -101,7 +105,8 @@ export function LoanRefinanceDialog({
       return accounts.refinance(accountId, body)
     },
     onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ['accounts'] })
+      // The refinance records a transfer between the two loans.
+      invalidateFinancialQueries(queryClient)
       toast.success(t('loans.refinanceDone'))
       onClose()
       navigate(`/accounts/${created.id}`)
@@ -126,7 +131,7 @@ export function LoanRefinanceDialog({
         <form className="space-y-4" onSubmit={submit}>
           {confirming ? (
             <p className="text-sm text-foreground" role="status">
-              {t('loans.refinanceConfirm', { payoff: formatCurrency(payoff, currency, locale), date })}
+              {t('loans.refinanceConfirm', { payoff: formatCurrency(payoff, currency, locale), date: new Date(date + 'T00:00:00').toLocaleDateString(dateLocale) })}
             </p>
           ) : (
             <>
