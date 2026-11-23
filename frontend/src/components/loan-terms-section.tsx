@@ -90,14 +90,13 @@ function periodFrom(form: PeriodForm): LoanContractPeriod | null {
     start_date: form.start_date,
     lookback_months: 1,
     floor_at_zero: true,
-    reset_anchor_date: form.reset_anchor_date || null,
     term_end_date: form.term_end_date || null,
     amortization: form.amortization || null,
   }
   if (form.rate_type === 'fixed') {
     const rate = form.fixed_rate.trim() === '' ? NaN : Number(form.fixed_rate)
     if (!Number.isFinite(rate) || rate < 0) return null
-    return { ...base, rate_type: 'fixed', fixed_rate: rate, rate_period: form.rate_period }
+    return { ...base, rate_type: 'fixed', fixed_rate: rate, rate_period: form.rate_period, reset_anchor_date: null }
   }
   const spread = form.spread.trim() === '' ? 0 : Number(form.spread)
   const lookback = Number(form.lookback_months)
@@ -114,6 +113,7 @@ function periodFrom(form: PeriodForm): LoanContractPeriod | null {
     reset_months: resetMonths,
     lookback_months: lookback,
     floor_at_zero: form.floor_at_zero,
+    reset_anchor_date: form.reset_anchor_date || null,
   }
 }
 

@@ -97,6 +97,22 @@ describe('LoanTermsSection', () => {
     })
   })
 
+  it('drops a hidden reset anchor when an indexed period becomes fixed', async () => {
+    loanPeriods.mockResolvedValue([{ ...indexed, reset_anchor_date: '2025-02-01' }])
+    renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: t('loans.editPeriod') }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(t('loans.rateType')), { target: { value: 'fixed' } })
+    fireEvent.change(within(dialog).getByLabelText(t('loans.fixedRate')), { target: { value: '2.9' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.save') }))
+
+    await waitFor(() => expect(replaceLoanPeriods).toHaveBeenCalledTimes(1))
+    const periods = replaceLoanPeriods.mock.calls[0][1]
+    expect(periods).toHaveLength(1)
+    expect(periods[0]).toMatchObject({ rate_type: 'fixed', fixed_rate: 2.9, reset_anchor_date: null })
+  })
+
   it('hides editing for viewers', async () => {
     canWrite = false
     renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
