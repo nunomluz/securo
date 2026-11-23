@@ -66,6 +66,27 @@ async def test_the_provider_reads_monthly_averages(ecb):
     assert request.url.params["format"] == "csvdata"
 
 
+async def test_a_non_finite_value_is_not_a_rate(monkeypatch):
+    body = (
+        "TIME_PERIOD,OBS_VALUE\n"
+        "2025-01,NaN\n"
+        "2025-02,Infinity\n"
+        "2025-03,2.5\n"
+    )
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        ecb_euribor.httpx,
+        "AsyncClient",
+        lambda **kw: real(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, text=body)), **kw
+        ),
+    )
+
+    rates = await EcbEuriborProvider().fetch_monthly("EURIBOR_3M", date(2025, 1, 1))
+
+    assert rates == {date(2025, 3, 1): Decimal("2.5")}
+
+
 async def test_a_failed_request_does_not_leak_the_url(monkeypatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(

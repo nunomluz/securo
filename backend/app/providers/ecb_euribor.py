@@ -38,7 +38,10 @@ class EcbEuriborProvider:
         for row in csv.DictReader(io.StringIO(text)):
             try:
                 year, month = row["TIME_PERIOD"].split("-")
-                rates[date(int(year), int(month), 1)] = Decimal(row["OBS_VALUE"])
+                value = Decimal(row["OBS_VALUE"])
+                if not value.is_finite():
+                    continue  # "NaN" parses as a Decimal but is not a rate
+                rates[date(int(year), int(month), 1)] = value
             except (KeyError, ValueError, InvalidOperation):
                 continue  # a gap or a row in another shape is not a rate
         return rates
