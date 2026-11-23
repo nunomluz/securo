@@ -111,7 +111,7 @@ Paths are under `frontend/src/`.
 - **Pages** (`pages/`), each with its components in `components/`:
   - Dashboard `dashboard.tsx` (`widget-grid.tsx`, `dashboard-widgets.tsx`, `transaction-drill-down.tsx`).
   - Transactions `transactions.tsx` (`transaction-dialog.tsx`, `transactions-filter-bar.tsx`, `transfer-dialog.tsx`, `transaction-category-lines-section.tsx`, `transaction-attachments.tsx`).
-  - Accounts `accounts.tsx`, `account-detail.tsx` (`bank-connect-dialog.tsx`, `loan-schedule-card.tsx`, `loan-terms-section.tsx`); bank OAuth return `oauth-callback.tsx`.
+  - Accounts `accounts.tsx`, `account-detail.tsx` (`bank-connect-dialog.tsx`, `loan-schedule-card.tsx`, `loan-terms-section.tsx`, `loan-refinance-dialog.tsx`); bank OAuth return `oauth-callback.tsx`.
   - Import `import.tsx` (`import-review-table.tsx`, `import-history.tsx`, `asset-import-panel.tsx`, `document-statement-summary.tsx`); document reading hook `hooks/use-document-extraction.ts`, receipts `receipt-scan-dialog.tsx`, workspace connection `document-ai-settings-section.tsx` (also set from `agent-connections.tsx`).
   - Rules and reconciliation `rules.tsx` (`rule-dialog.tsx`, `components/reconciliation-*.tsx`).
   - Categories `categories.tsx`; payees `payees.tsx`; collections `collections.tsx`; budgets `budgets.tsx`; goals `goals.tsx`; recurring `recurring.tsx`.
