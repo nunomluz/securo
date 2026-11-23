@@ -14,6 +14,7 @@ from typing import Optional
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.loan_contract_period import LoanContractPeriod
 from app.models.loan_rate_override import LoanRateOverride
@@ -21,7 +22,6 @@ from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.reference_rate import ReferenceRate
 from app.models.transaction import Transaction
 from app.models.user import User
-from app.core.app_clock import app_today
 from app.schemas.account import AccountCreate
 from app.schemas.loan_terms import (
     LoanContractPeriodInput,
@@ -610,7 +610,10 @@ async def refinance(
     payoff = debt if data.payoff_amount is None else data.payoff_amount.quantize(Decimal("0.01"))
     if payoff != debt:
         verb = "exceeds the debt" if payoff > debt else "must settle the loan"
-        raise ValueError(f"The payoff {verb}: {debt} owed on {data.date.isoformat()}")
+        raise ValueError(
+            f"The payoff {verb}: the loan owes {debt} on {data.date.isoformat()}, so first bring"
+            " the loan to the lender's figure with \"balance from the lender's statement\"."
+        )
 
     # Stamping the transfer may fetch a missing FX rate, and that fetch commits
     # the session. Resolve the rate first, while nothing is pending, so the

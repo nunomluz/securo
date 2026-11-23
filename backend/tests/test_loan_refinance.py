@@ -207,6 +207,10 @@ async def test_refinance_refusals_write_nothing(
         f"/api/accounts/{target}/refinance", headers=auth_headers, json=_refinance_body(**extra)
     )
     assert response.status_code == 422, response.text
+    if case.startswith("payoff_"):
+        # Says what the loan owes and how to bring it to the lender's figure.
+        assert "10000.00" in response.json()["detail"]
+        assert "balance from the lender's statement" in response.json()["detail"]
     assert await _counts(session) == before
     session.expire_all()
     old_row = await session.get(Account, uuid.UUID(old["id"]))
