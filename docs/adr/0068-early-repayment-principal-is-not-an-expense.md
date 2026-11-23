@@ -22,8 +22,8 @@ A bank payment can be marked as an early repayment of a loan: its mortgage break
 
 - Surfaces that follow the rule: the dashboard (summary, spending by category, trend, forecast), the income and expense reports, the category statement, budgets (actuals and forecast), the cash-flow report, the transaction calendar's income and expense, per-account P/L summaries, report plugins (query reports and the `my_share_amount` inputs of code reports, ADR 0028), the accountant export's P/L summary, and the transaction list footer. In the footer the principal appears under "excluded".
 - Group-split shares are shares of the whole debit, so P/L sums of them use `pnl_share(TransactionSplit.share_amount)`: each member keeps their part of what counts.
+- Balances keep the whole amount by design: account balances, group balances, settlements and the group and payee summaries do not go through the P/L helpers, because a balance is what moved, not what was spent.
 - These deliberately keep the whole amount, through the helpers' `pnl=False`:
-  - balances, which never read P/L amounts;
   - the accountant export's ledger rows;
   - the MCP `aggregate` tool, which sums transactions as they are;
   - the cash-flow Sankey's investments node.
