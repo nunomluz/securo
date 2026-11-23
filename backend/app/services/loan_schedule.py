@@ -6,10 +6,14 @@ compares the two (ahead or behind, projected payoff from the real balance).
 """
 
 import calendar
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from types import MappingProxyType
+from typing import NamedTuple, Optional, Union
+
+from app.models.loan_contract_period import INDEX_TENOR_MONTHS
 
 LOAN_KINDS = ("mortgage", "auto", "personal", "student", "other")
 # How the contract quotes its rate. Brazilian contracts usually quote a monthly
@@ -56,6 +60,13 @@ class Installment:
     interest: Decimal
     principal: Decimal
     balance: Decimal
+    # The rate as the contract quotes it (percent) and how it is quoted. Left
+    # empty by build_schedule; filled by build_timeline across rate periods.
+    rate: Optional[Decimal] = None
+    rate_period: Optional[str] = None
+    # The rate of a reset whose index value is not known yet: the latest known
+    # one is carried forward.
+    projected_rate: bool = False
 
 
 def build_schedule(
@@ -102,6 +113,299 @@ def build_schedule(
     return schedule
 
 
+# --- Timeline across contract periods, rate resets and early repayments -----
+
+# An indexed period quotes index + spread as a nominal yearly rate.
+_INDEXED_RATE_PERIOD = "yearly_nominal"
+_EMPTY: Mapping = MappingProxyType({})
+
+
+@dataclass(frozen=True)
+class ContractTerms:
+    """Terms that apply to instalments due on or after ``start_date``."""
+
+    start_date: date
+    rate_type: str
+    fixed_rate: Optional[Decimal]
+    rate_period: Optional[str]
+    index_code: Optional[str]
+    spread: Optional[Decimal]
+    reset_months: Optional[int]
+    lookback_months: int = 1
+    floor_at_zero: bool = True
+    reset_anchor_date: Optional[date] = None
+    term_end_date: Optional[date] = None
+    amortization: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class EarlyRepayment:
+    date: date
+    principal: Decimal
+    # "reduce_payment" or "reduce_term".
+    effect: str
+
+
+@dataclass(frozen=True)
+class Timeline:
+    installments: list[Installment]
+    # Resets with no index value, no override and nothing earlier to carry.
+    # When any is listed the schedule is not computed (installments is empty).
+    missing_rates: list[date]
+
+
+class _Rate(NamedTuple):
+    quoted: Decimal
+    rate_period: str
+    projected: bool
+
+
+class _Missing(NamedTuple):
+    reset: date
+    # True when a value given for an earlier reset would have been carried
+    # here: once one such reset is listed, later ones in the period are not.
+    carry: bool
+
+
+def _latest_reset(anchor: date, every: int, due: date) -> date:
+    """The latest ``anchor + k * every`` months (k >= 0) on or before ``due``."""
+    if due < anchor:
+        return anchor
+    steps = ((due.year - anchor.year) * 12 + due.month - anchor.month) // every
+    reset = add_months(anchor, steps * every)
+    if reset > due:
+        reset = add_months(anchor, (steps - 1) * every)
+    return reset
+
+
+def _resolve_rate(
+    terms: ContractTerms,
+    due: date,
+    index_values: Mapping[tuple[str, date], Decimal],
+    known_months: Mapping[str, list[date]],
+    overrides: Mapping[date, Decimal],
+) -> Union[_Rate, _Missing]:
+    if terms.rate_type != "indexed":
+        if terms.fixed_rate is None or terms.rate_period is None:
+            raise ValueError(f"fixed period from {terms.start_date} has no rate")
+        return _Rate(terms.fixed_rate, terms.rate_period, False)
+
+    code = terms.index_code
+    if code is None:
+        raise ValueError(f"indexed period from {terms.start_date} has no index")
+    every = terms.reset_months
+    if every is None:
+        if code not in INDEX_TENOR_MONTHS:
+            raise ValueError(f"{code} period from {terms.start_date} needs reset_months")
+        every = INDEX_TENOR_MONTHS[code]
+    reset = _latest_reset(terms.reset_anchor_date or terms.start_date, every, due)
+
+    # An override applies from its date until the next reset or override.
+    in_period = [day for day in overrides if terms.start_date <= day <= due]
+    latest_override = max(in_period) if in_period else None
+    if latest_override is not None and latest_override >= reset:
+        return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, False)
+
+    month = add_months(date(reset.year, reset.month, 1), -terms.lookback_months)
+    months = known_months.get(code, [])
+    value = index_values.get((code, month))
+    projected = False
+    if value is None:
+        if months and month > months[-1]:
+            # Not published yet: carry the latest known value.
+            value = index_values[(code, months[-1])]
+            projected = True
+        elif months:
+            return _Missing(reset, carry=False)  # a gap in the published values
+        elif latest_override is not None:
+            # No values for this index at all (CUSTOM): carry the last override.
+            return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, True)
+        else:
+            return _Missing(reset, carry=True)
+
+    total = value + (terms.spread or Decimal("0"))
+    if terms.floor_at_zero and total < 0:
+        total = Decimal("0")
+    return _Rate(total, _INDEXED_RATE_PERIOD, projected)
+
+
+def _instalments_until(first_payment_date: date, number: int, maturity: date) -> int:
+    """How many instalments, from ``number`` on, fall due on or before ``maturity``."""
+    due = add_months(first_payment_date, number - 1)
+    count = (maturity.year - due.year) * 12 + maturity.month - due.month + 1
+    while count > 1 and add_months(first_payment_date, number + count - 2) > maturity:
+        count -= 1
+    return max(count, 1)
+
+
+def _level_payment(balance: Decimal, rate: Decimal, months: int) -> Decimal:
+    if rate == 0:
+        return _cents(balance / months)
+    return _cents(balance * rate / (1 - (1 + rate) ** -months))
+
+
+def _months_to_repay(
+    balance: Decimal, rate: Decimal, method: str, payment: Decimal, principal_part: Decimal, limit: int
+) -> int:
+    """Instalments needed to repay ``balance`` keeping the payment (or principal part)."""
+    if method == "sac":
+        if principal_part <= 0:
+            return limit
+        # The cents lost to rounding the principal part go into the last
+        # instalment instead of adding one.
+        remaining = max(balance - _PAYOFF_TOLERANCE, Decimal("0"))
+        needed = int((remaining / principal_part).to_integral_value(rounding=ROUND_CEILING))
+        return max(1, min(needed, limit))
+    for months in range(1, limit + 1):
+        if _level_payment(balance, rate, months) <= payment:
+            return months
+    return limit
+
+
+def build_timeline(
+    *,
+    principal: Decimal,
+    rate_percent: Optional[Decimal],
+    rate_period: Optional[str],
+    term_months: int,
+    first_payment_date: date,
+    method: str,
+    periods: Sequence[ContractTerms] = (),
+    index_values: Mapping[tuple[str, date], Decimal] = _EMPTY,
+    overrides: Mapping[date, Decimal] = _EMPTY,
+    early_repayments: Sequence[EarlyRepayment] = (),
+) -> Timeline:
+    """The schedule across contract periods, rate resets and early repayments.
+
+    With no periods and no early repayments this is exactly ``build_schedule``.
+    Otherwise it walks instalment by instalment, recomputing the payment (price)
+    or the principal part (sac) from the balance still owed over the months
+    left whenever the period or the rate changes, or a repayment lowers the
+    payment. Interest stays monthly (no pro-rata inside a month).
+    """
+    if not periods and not early_repayments:
+        if rate_percent is None or rate_period is None:
+            raise ValueError("no rate for instalment 1")
+        return Timeline(
+            build_schedule(
+                principal=principal,
+                rate_percent=rate_percent,
+                rate_period=rate_period,
+                term_months=term_months,
+                first_payment_date=first_payment_date,
+                method=method,
+            ),
+            [],
+        )
+
+    ordered = sorted(periods, key=lambda terms: terms.start_date)
+    repayments = sorted(early_repayments, key=lambda repayment: repayment.date)
+    known_months: dict[str, list[date]] = {}
+    for code, month in sorted(index_values):
+        known_months.setdefault(code, []).append(month)
+
+    maturity = add_months(first_payment_date, term_months - 1)
+    method_now = method
+    balance = Decimal(principal)
+    rows: list[Installment] = []
+    missing: set[date] = set()
+    missed_periods: set[ContractTerms] = set()
+    period_now: Optional[ContractTerms] = None
+    prev_key: Optional[tuple[Optional[ContractTerms], Decimal]] = None
+    payment = Decimal("0")
+    principal_part = Decimal("0")
+    prev_due = date.min
+    number = 1
+    due = first_payment_date
+
+    while due <= maturity and balance > 0:
+        # Early repayments since the previous instalment lower the balance first.
+        balance_before = balance
+        lower_payment = False
+        shorten = False
+        if not missing:
+            for repayment in repayments:
+                if prev_due < repayment.date <= due:
+                    balance -= min(repayment.principal, balance)
+                    if repayment.effect == "reduce_term":
+                        shorten = True
+                    else:
+                        lower_payment = True
+            if balance <= 0:
+                break
+
+        period = next((p for p in reversed(ordered) if p.start_date <= due), None)
+        if period is not None and period is not period_now:
+            # A renegotiation may set a new maturity or method from here on.
+            maturity = period.term_end_date or maturity
+            method_now = period.amortization or method_now
+        period_now = period
+
+        if period is None:
+            if rate_percent is None or rate_period is None:
+                raise ValueError(f"no rate for instalment {number}")
+            resolved: Union[_Rate, _Missing] = _Rate(Decimal(rate_percent), rate_period, False)
+        else:
+            resolved = _resolve_rate(period, due, index_values, known_months, overrides)
+            if isinstance(resolved, _Missing):
+                if not (resolved.carry and period in missed_periods):
+                    missing.add(resolved.reset)
+                missed_periods.add(period)
+        if missing or isinstance(resolved, _Missing):
+            # The schedule will not be returned: only look for more missing resets.
+            prev_due = due
+            number += 1
+            due = add_months(first_payment_date, number - 1)
+            continue
+
+        rate = monthly_rate(resolved.quoted, resolved.rate_period)
+        key = (period, resolved.quoted)
+        if shorten:
+            # Keep the payment (or principal part) in force and end sooner.
+            months_left = _instalments_until(first_payment_date, number, maturity)
+            if prev_key is None:
+                payment = _level_payment(balance_before, rate, months_left)
+                principal_part = _cents(balance_before / months_left)
+            needed = _months_to_repay(balance, rate, method_now, payment, principal_part, months_left)
+            maturity = add_months(first_payment_date, number + needed - 2)
+        if key != prev_key or lower_payment:
+            months_left = _instalments_until(first_payment_date, number, maturity)
+            if method_now == "price":
+                payment = _level_payment(balance, rate, months_left)
+            else:
+                principal_part = _cents(balance / months_left)
+            prev_key = key
+
+        interest = _cents(balance * rate)
+        if add_months(first_payment_date, number) > maturity:
+            part = balance  # the last instalment absorbs the rounding
+        elif method_now == "price":
+            part = min(payment - interest, balance)
+        else:
+            part = min(principal_part, balance)
+        rows.append(
+            Installment(
+                number=number,
+                due_date=due,
+                payment=interest + part,
+                interest=interest,
+                principal=part,
+                balance=_cents(balance - part),
+                rate=resolved.quoted,
+                rate_period=resolved.rate_period,
+                projected_rate=resolved.projected,
+            )
+        )
+        balance -= part
+        prev_due = due
+        number += 1
+        due = add_months(first_payment_date, number - 1)
+
+    if missing:
+        return Timeline([], sorted(missing))
+    return Timeline(rows, [])
+
+
 @dataclass(frozen=True)
 class LoanSummary:
     payments_due: int
@@ -118,7 +422,7 @@ class LoanSummary:
 
 
 def _projected_payoff(
-    schedule: list[Installment],
+    basis: Installment,
     actual_balance: Decimal,
     start: date,
     method: str,
@@ -126,14 +430,14 @@ def _projected_payoff(
 ) -> Optional[date]:
     """When the real balance reaches zero paying what the contract asks."""
     if method == "sac":
-        amortization = schedule[0].principal
+        amortization = basis.principal
         if amortization <= 0:
             return None
         remaining = max(actual_balance - _PAYOFF_TOLERANCE, Decimal("0"))
         months = int((remaining / amortization).to_integral_value(rounding="ROUND_CEILING"))
         return add_months(start, max(months, 1) - 1)
 
-    payment = schedule[0].payment
+    payment = basis.payment
     balance = actual_balance
     for month in range(_MAX_PROJECTION_MONTHS):
         interest = balance * rate
@@ -152,7 +456,14 @@ def summarize(
     today: date,
     method: str,
     rate: Decimal,
+    current: Optional[Installment] = None,
 ) -> LoanSummary:
+    """Compare the schedule with the real balance.
+
+    The projected payoff keeps paying ``current``'s payment (price) or
+    principal part (sac) at ``rate``; ``current`` defaults to the first
+    instalment, which is the contract's for a loan with a single fixed rate.
+    """
     due = [row for row in schedule if row.due_date < today]
     upcoming = [row for row in schedule if row.due_date >= today]
     original = schedule[0].balance + schedule[0].principal
@@ -162,7 +473,8 @@ def summarize(
     projected = None
     if not paid_off:
         start = upcoming[0].due_date if upcoming else add_months(schedule[-1].due_date, 1)
-        projected = _projected_payoff(schedule, actual_balance, start, method, rate)
+        basis = current if current is not None else schedule[0]
+        projected = _projected_payoff(basis, actual_balance, start, method, rate)
 
     return LoanSummary(
         payments_due=len(due),
