@@ -397,6 +397,8 @@ async def _transactions_input(
     share (the other members' shares come off, as in `run_report`); any
     other row counts whole. `amount_primary` is read in the viewer's currency,
     so another member's stamp is converted like everywhere else (ADR 0032).
+    An early repayment counts without its principal, as the native P/L does
+    (ADR 0068).
     """
     from app.models.transaction_category_line import TransactionCategoryLine
     from app.models.transaction_split import TransactionSplit
@@ -411,6 +413,7 @@ async def _transactions_input(
                 Transaction.currency, Transaction.amount_primary, Transaction.category_id, Transaction.account_id,
                 func.coalesce(Payee.name, Transaction.payee), Transaction.status, Transaction.source,
                 Transaction.is_ignored, Transaction.user_id, Transaction.date,
+                Transaction.early_repayment_principal,
             )
             .outerjoin(Payee, Transaction.payee_id == Payee.id)
             .where(*filters)
@@ -454,7 +457,7 @@ async def _transactions_input(
     out: list[dict[str, Any]] = []
     for (
         tx_id, day, description, amount, kind, currency, amount_primary, category_id, account_id, payee,
-        status, source, ignored, owner_id, tx_date,
+        status, source, ignored, owner_id, tx_date, early,
     ) in rows:
         amount_primary = await viewer.convert(
             session, owner_id, amount_primary, tx_date, currency=currency, amount=amount
@@ -472,6 +475,15 @@ async def _transactions_input(
             )
             if shared_primary is not None:
                 my_share_primary -= shared_primary
+        early = Decimal(str(early or 0))
+        if early > 0 and full:
+            # The principal moved to the loan: the viewer's share is of what
+            # the native P/L counts (`_query_filters.pnl_share`), multiplied
+            # before dividing so an exact share stays exact.
+            kept = full - early
+            my_share = (my_share * kept / full).quantize(Decimal("0.01"))
+            if my_share_primary is not None:
+                my_share_primary = (my_share_primary * kept / full).quantize(Decimal("0.01"))
         out.append(
             {
                 "id": str(tx_id),

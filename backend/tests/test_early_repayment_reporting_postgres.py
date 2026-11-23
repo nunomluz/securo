@@ -7,6 +7,8 @@ from httpx import ASGITransport, AsyncClient
 from app.core.database import get_async_session
 from app.main import app
 from tests.test_early_repayment_reporting import (  # noqa: F401 -- rerun on PostgreSQL
+    test_a_code_report_input_gives_only_the_fee_as_the_viewers_share,
+    test_a_code_report_input_shares_only_the_fee_of_a_split_early_repayment,
     test_a_group_split_early_repayment_shares_only_the_fee,
     test_a_pending_early_repayment_forecasts_only_the_fee,
     test_a_plugin_query_report_counts_only_the_fee,

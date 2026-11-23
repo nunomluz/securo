@@ -228,6 +228,77 @@ async def test_the_income_and_expense_reports_count_only_the_fee(
     assert statement.json()["expenses"]["totals"] == [-50.0]
 
 
+async def _code_report_rows(session, user, workspace) -> dict[str, dict]:
+    from app.services._query_filters import reporting_date_col
+
+    data = await plugin_report_service._transactions_input(
+        session,
+        workspace.id,
+        user.id,
+        "EUR",
+        date(2026, 6, 1),
+        date(2026, 6, 30),
+        None,
+        reporting_date_col("cash"),
+    )
+    return {row["id"]: row for row in data["rows"]}
+
+
+@pytest.mark.asyncio
+async def test_a_code_report_input_gives_only_the_fee_as_the_viewers_share(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    """ADR 0028: a code report adding up `my_share_amount` arrives at the
+    native figures, so the principal stays out there too (ADR 0068)."""
+    payment, _, _ = await _early_repayment(
+        client, auth_headers, session, test_user, test_workspace
+    )
+    payment.amount_primary = Decimal("10050.00")
+    await session.commit()
+
+    row = (await _code_report_rows(session, test_user, test_workspace))[str(payment.id)]
+
+    assert row["amount"] == "10050.00"
+    assert (row["my_share_amount"], row["my_share_amount_primary"]) == ("50.00", "50.00")
+
+
+@pytest.mark.asyncio
+async def test_a_code_report_input_shares_only_the_fee_of_a_split_early_repayment(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    from app.models.transaction_split import TransactionSplit
+
+    payment, _, _ = await _early_repayment(
+        client, auth_headers, session, test_user, test_workspace
+    )
+    me, friend = await _group(session, test_user, test_workspace)
+    session.add_all(
+        [
+            TransactionSplit(
+                id=uuid.uuid4(),
+                transaction_id=payment.id,
+                workspace_id=test_workspace.id,
+                group_member_id=member.id,
+                share_amount=Decimal("5025.00"),
+            )
+            for member in (me, friend)
+        ]
+    )
+    await session.commit()
+
+    row = (await _code_report_rows(session, test_user, test_workspace))[str(payment.id)]
+
+    assert row["my_share_amount"] == "25.00"
+
+
 @pytest.mark.asyncio
 async def test_a_regular_breakdown_still_counts_in_full(
     client: AsyncClient,
@@ -254,6 +325,8 @@ async def test_a_regular_breakdown_still_counts_in_full(
     assert {row["category_id"]: row["total"] for row in spending.json()} == {
         str(housing.id): 232.83
     }
+    row = (await _code_report_rows(session, test_user, test_workspace))[str(payment.id)]
+    assert row["my_share_amount"] == "232.83"
 
 
 @pytest.mark.asyncio
