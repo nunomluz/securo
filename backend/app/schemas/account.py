@@ -237,6 +237,15 @@ class LoanInstallmentRead(BaseModel):
     rate_estimated: bool = False
 
 
+class LoanEarlyRepaymentRead(BaseModel):
+    """An early repayment the schedule applied: the principal it took off the debt."""
+
+    date: date
+    principal: float
+    # "reduce_payment" or "reduce_term".
+    effect: str
+
+
 class LoanScheduleRead(BaseModel):
     """A loan's payment schedule, computed from its contract terms on read."""
 
@@ -270,6 +279,8 @@ class LoanScheduleRead(BaseModel):
     current_rate_period: Optional[str] = None
     # The next date an indexed rate is set, within the term; null when none.
     next_reset_date: Optional[date] = None
+    # Early repayments on posted payments, as the schedule applied them.
+    early_repayments: list[LoanEarlyRepaymentRead] = []
 
 
 class LoanBalanceUpdate(BaseModel):

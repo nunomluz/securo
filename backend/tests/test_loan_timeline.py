@@ -7,6 +7,7 @@ import pytest
 from app.services.loan_schedule import (
     RATE_PERIODS,
     ContractTerms,
+    EarlyRepayment,
     Installment,
     _cents,
     add_months,
@@ -464,6 +465,271 @@ def test_summary_uses_the_instalment_in_force():
     assert summary.projected_payoff_date == summary.payoff_date
     assert first_payment.projected_payoff_date is not None
     assert first_payment.projected_payoff_date < summary.payoff_date
+
+
+# --- Early repayments ---------------------------------------------------------
+
+# 120 000 over ten years at 4% (nominal yearly): 1 214.94 a month (price), or
+# 1 000.00 of principal a month (sac).
+_TEN_YEARS: dict[str, Any] = dict(
+    principal=Decimal("120000"),
+    rate_percent=Decimal("4"),
+    rate_period="yearly_nominal",
+    term_months=120,
+    first_payment_date=FIRST,
+)
+_TEN_YEARS_RATE = monthly_rate(Decimal("4"), "yearly_nominal")
+# Between instalment 12 (2025-12-15) and instalment 13 (2026-01-15).
+_REPAID_ON = date(2026, 1, 2)
+
+
+def _amounts(rows: list[Installment]) -> list[tuple]:
+    return [(r.due_date, r.payment, r.interest, r.principal, r.balance) for r in rows]
+
+
+@pytest.mark.parametrize("method", ["price", "sac"])
+def test_reduce_payment_keeps_the_maturity_and_lowers_the_payment(method: str):
+    plain = build_schedule(**_TEN_YEARS, method=method)
+    repaid = EarlyRepayment(_REPAID_ON, Decimal("20000"), "reduce_payment")
+
+    rows = build_timeline(**_TEN_YEARS, method=method, early_repayments=[repaid]).installments
+
+    owed = plain[11].balance - Decimal("20000")
+    assert _amounts(rows[:12]) == _amounts(plain[:12])
+    assert len(rows) == 120
+    assert rows[-1].due_date == plain[-1].due_date
+    assert rows[-1].balance == Decimal("0.00")
+    # The repayment lowers the balance before instalment 13's interest.
+    assert rows[12].interest == _cents(owed * _TEN_YEARS_RATE)
+    assert rows[12].payment < plain[12].payment
+    if method == "price":
+        lowered = _annuity(owed, _TEN_YEARS_RATE, 108)
+        assert {row.payment for row in rows[12:-1]} == {lowered}
+    else:
+        assert {row.principal for row in rows[12:-1]} == {_cents(owed / 108)}
+
+
+@pytest.mark.parametrize("method,instalments_left", [("price", 86), ("sac", 88)])
+def test_reduce_term_keeps_the_payment_and_ends_sooner(method: str, instalments_left: int):
+    plain = build_schedule(**_TEN_YEARS, method=method)
+    repaid = EarlyRepayment(_REPAID_ON, Decimal("20000"), "reduce_term")
+
+    rows = build_timeline(**_TEN_YEARS, method=method, early_repayments=[repaid]).installments
+
+    # 90 039.41 (price) or 88 000.00 (sac) left after the repayment: at the
+    # same 1 214.94 a month that takes 86 instalments, at 1 000.00 of
+    # principal a month 88.
+    assert _amounts(rows[:12]) == _amounts(plain[:12])
+    assert len(rows) == 12 + instalments_left
+    assert rows[-1].due_date == add_months(FIRST, 12 + instalments_left - 1)
+    assert rows[-1].balance == Decimal("0.00")
+    if method == "price":
+        kept = plain[0].payment
+        assert {row.payment for row in rows[12:-1]} == {kept}
+        assert Decimal("0") < rows[-1].payment <= kept
+    else:
+        kept = plain[0].principal
+        assert {row.principal for row in rows[12:]} == {kept}
+
+
+def test_a_shorter_term_survives_later_resets():
+    def build(index_values: dict[tuple[str, date], Decimal]) -> list[Installment]:
+        return build_timeline(
+            principal=Decimal("120000"),
+            rate_percent=None,
+            rate_period=None,
+            term_months=360,
+            first_payment_date=FIRST,
+            method="price",
+            periods=[_indexed()],
+            index_values=index_values,
+            # Between instalment 3 (2025-03-15) and instalment 4 (2025-04-15).
+            early_repayments=[EarlyRepayment(date(2025, 4, 1), Decimal("30000"), "reduce_term")],
+        ).installments
+
+    # Without a later change of rate the shorter term is plain to see...
+    steady = build(_euribor_6m(m2024_12="3.000"))
+    # ...and the resets of July and January must not stretch it back out.
+    reset = build(_euribor_6m(m2024_12="3.000", m2025_06="2.000", m2025_12="2.500"))
+
+    assert steady[-1].due_date < add_months(FIRST, 359)
+    assert reset[-1].due_date == steady[-1].due_date
+    assert reset[-1].balance == Decimal("0.00")
+    assert reset[6].rate == Decimal("3.000")
+    # The reset recomputes the payment over the months left to the new maturity.
+    assert reset[6].payment < reset[5].payment
+    assert len({row.payment for row in reset[6:12]}) == 1
+
+
+def test_an_early_repayment_above_the_debt_ends_the_loan():
+    contract: dict[str, Any] = dict(
+        principal=Decimal("12000"),
+        rate_percent=Decimal("6"),
+        rate_period="yearly_nominal",
+        term_months=12,
+        first_payment_date=FIRST,
+        method="price",
+    )
+    rate = monthly_rate(Decimal("6"), "yearly_nominal")
+    plain = build_schedule(**contract)
+
+    # Between instalment 5 (2025-05-15) and instalment 6 (2025-06-15).
+    midway = build_timeline(
+        **contract,
+        early_repayments=[EarlyRepayment(date(2025, 6, 1), Decimal("50000"), "reduce_term")],
+    )
+    assert _amounts(midway.installments) == _amounts(plain[:5])
+    # Only what was still owed is applied.
+    assert midway.early_repayments == [
+        EarlyRepayment(date(2025, 6, 1), plain[4].balance, "reduce_term")
+    ]
+    summary = summarize(
+        midway.installments,
+        actual_balance=Decimal("0"),
+        today=date(2025, 7, 1),
+        method="price",
+        rate=rate,
+        current=midway.installments[-1],
+        early_repayments=midway.early_repayments,
+    )
+    assert summary.paid_off is True
+    assert summary.payoff_date == date(2025, 6, 1)
+    assert summary.scheduled_balance == Decimal("0")
+    assert summary.total_paid - summary.total_interest == Decimal("12000")
+
+    # Repaid in full before the first instalment: no instalments at all.
+    before = build_timeline(
+        **contract,
+        early_repayments=[EarlyRepayment(date(2025, 1, 2), Decimal("20000"), "reduce_payment")],
+    )
+    assert before.installments == []
+    assert before.missing_rates == []
+    assert before.early_repayments == [
+        EarlyRepayment(date(2025, 1, 2), Decimal("12000"), "reduce_payment")
+    ]
+    summary = summarize(
+        before.installments,
+        actual_balance=Decimal("0"),
+        today=date(2025, 3, 1),
+        method="price",
+        rate=rate,
+        early_repayments=before.early_repayments,
+    )
+    assert summary.paid_off is True
+    assert summary.payoff_date == date(2025, 1, 2)
+    assert summary.payments_due == 0
+    assert summary.remaining_payments == 0
+    assert summary.next_payment is None
+    assert summary.scheduled_balance == Decimal("0")
+    assert summary.total_interest == Decimal("0")
+    assert summary.total_paid == Decimal("12000")
+    assert summary.projected_payoff_date is None
+
+
+def test_sac_reduce_term_leaves_the_rounding_cents_to_the_last_instalment():
+    # 10 000 over a year: 833.33 of principal a month, 7 500.01 left after
+    # three instalments and 5 000.01 after a repayment of 2 500.00.
+    rows = build_timeline(
+        principal=Decimal("10000"),
+        rate_percent=Decimal("6"),
+        rate_period="yearly_nominal",
+        term_months=12,
+        first_payment_date=FIRST,
+        method="sac",
+        early_repayments=[EarlyRepayment(date(2025, 4, 1), Decimal("2500"), "reduce_term")],
+    ).installments
+
+    # Six more instalments, not a seventh of 0.03: 5 x 833.33 and 833.36.
+    assert len(rows) == 3 + 6
+    assert [row.principal for row in rows[3:]] == [Decimal("833.33")] * 5 + [Decimal("833.36")]
+    assert rows[-1].due_date == date(2025, 9, 15)
+    assert rows[-1].balance == Decimal("0.00")
+
+
+def test_reduce_term_on_a_switch_to_sac_keeps_the_new_principal_part():
+    switch = add_months(FIRST, 12)
+    contract: dict[str, Any] = dict(
+        principal=Decimal("60000"),
+        rate_percent=Decimal("3"),
+        rate_period="yearly_nominal",
+        term_months=120,
+        first_payment_date=FIRST,
+        method="price",
+    )
+    sac_from_year_two = ContractTerms(
+        start_date=switch,
+        rate_type="fixed",
+        fixed_rate=Decimal("3"),
+        rate_period="yearly_nominal",
+        index_code=None,
+        spread=None,
+        reset_months=None,
+        amortization="sac",
+    )
+    owed_then = build_schedule(**contract)[11].balance
+
+    rows = build_timeline(
+        **contract,
+        periods=[sac_from_year_two],
+        # Between instalment 12 (2025-12-15) and instalment 13, the first in sac.
+        early_repayments=[EarlyRepayment(date(2026, 1, 2), Decimal("10000"), "reduce_term")],
+    ).installments
+
+    # The switch sets the principal part over the 108 months left; the
+    # repayment keeps it and ends the loan sooner.
+    part = _cents(owed_then / 108)
+    left = owed_then - Decimal("10000")
+    expected = int(((left - 1) / part).to_integral_value(rounding="ROUND_CEILING"))
+    assert expected < 108
+    assert len(rows) == 12 + expected
+    assert {row.principal for row in rows[12:-1]} == {part}
+    assert rows[-1].balance == Decimal("0.00")
+
+
+def test_the_summary_counts_an_early_repayment_since_the_last_instalment():
+    contract: dict[str, Any] = dict(
+        principal=Decimal("12000"),
+        rate_percent=Decimal("6"),
+        rate_period="yearly_nominal",
+        term_months=12,
+        first_payment_date=FIRST,
+        method="price",
+    )
+    rate = monthly_rate(Decimal("6"), "yearly_nominal")
+    # Between instalment 3 (2025-03-15) and instalment 4 (2025-04-15).
+    timeline = build_timeline(
+        **contract,
+        early_repayments=[EarlyRepayment(date(2025, 4, 1), Decimal("3000"), "reduce_payment")],
+    )
+    rows = timeline.installments
+    owed = rows[2].balance - Decimal("3000")
+
+    def summary(today: date, actual: Decimal):
+        return summarize(
+            rows,
+            actual_balance=actual,
+            today=today,
+            method="price",
+            rate=rate,
+            current=rows[3],
+            early_repayments=timeline.early_repayments,
+        )
+
+    # Repaid on 1 April, instalment 4 not yet due on 10 April: the contract
+    # now expects what is owed after the repayment, so paying it is on schedule.
+    after = summary(date(2025, 4, 10), owed)
+    assert after.payments_due == 3
+    assert after.scheduled_balance == owed
+    assert after.ahead_by == Decimal("0")
+    # Everything paid to the lender: the instalments and the repayment.
+    assert after.total_paid == sum((row.payment for row in rows), Decimal("0")) + Decimal("3000")
+    assert after.total_paid - after.total_interest == Decimal("12000")
+    assert after.payoff_date == rows[-1].due_date
+
+    # Before the repayment and before any instalment the whole loan is expected.
+    start = summary(date(2025, 1, 10), Decimal("12000"))
+    assert start.scheduled_balance == Decimal("12000")
+    assert start.ahead_by == Decimal("0")
 
 
 # A rate is set at the start of an interest period: the instalment due on a

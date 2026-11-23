@@ -157,3 +157,133 @@ async def test_old_clients_still_save_regular_breakdowns(
     assert part["early_effect"] is None
     got = (await client.get(f"/api/mortgage-payments/{payment.id}", headers=auth_headers)).json()
     assert got["allocations"][0]["kind"] == "regular"
+
+
+async def _with_terms(session, loan, *, first_payment: date, amount: str) -> None:
+    """Contract terms on the loan: 3% (nominal yearly) over 20 years, price."""
+    loan.loan_kind = "mortgage"
+    loan.loan_original_amount = Decimal(amount)
+    loan.loan_interest_rate = Decimal("3")
+    loan.loan_rate_period = "yearly_nominal"
+    loan.loan_term_months = 240
+    loan.loan_first_payment_date = first_payment
+    loan.loan_amortization = "price"
+    await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_reflects_an_early_repayment(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, loan = await _setup(session, test_user, test_workspace, Decimal("10050.00"))
+    # Instalment 18 is due on 2026-06-02, the day of the repayment.
+    await _with_terms(session, loan, first_payment=date(2025, 1, 2), amount="60000")
+    url = f"/api/accounts/{loan.id}/loan-schedule"
+    before = (await client.get(url, headers=auth_headers)).json()
+    assert before["early_repayments"] == []
+    assert len(before["installments"]) == 240
+
+    saved = await client.put(
+        f"/api/mortgage-payments/{payment.id}",
+        headers=auth_headers,
+        json=_body(
+            loan, 10000, 0, kind="early_repayment", fee_amount=50, early_effect="reduce_term"
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    response = await client.get(url, headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    after = response.json()
+    assert after["early_repayments"] == [
+        {"date": "2026-06-02", "principal": 10000.0, "effect": "reduce_term"}
+    ]
+    rows, plain = after["installments"], before["installments"]
+    assert rows[:17] == plain[:17]
+    # Instalment 18 charges interest on the lower balance; the payment is kept
+    # (the fee is not part of the schedule) and the loan ends sooner.
+    assert rows[17]["interest"] < plain[17]["interest"]
+    assert {row["payment"] for row in rows[:-1]} == {plain[0]["payment"]}
+    assert len(rows) < 240
+    assert rows[-1]["balance"] == 0
+    assert after["payoff_date"] == rows[-1]["due_date"]
+    assert after["payoff_date"] < before["payoff_date"]
+    assert after["monthly_payment"] == before["monthly_payment"]
+    assert after["total_paid"] == pytest.approx(60000 + after["total_interest"], abs=0.005)
+
+
+@pytest.mark.asyncio
+async def test_an_early_repayment_on_a_pending_payment_does_not_count(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, loan = await _setup(session, test_user, test_workspace, Decimal("10050.00"))
+    await _with_terms(session, loan, first_payment=date(2025, 1, 2), amount="60000")
+    saved = await client.put(
+        f"/api/mortgage-payments/{payment.id}",
+        headers=auth_headers,
+        json=_body(
+            loan, 10000, 0, kind="early_repayment", fee_amount=50, early_effect="reduce_payment"
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    payment.status = "pending"
+    await session.commit()
+
+    body = (
+        await client.get(f"/api/accounts/{loan.id}/loan-schedule", headers=auth_headers)
+    ).json()
+
+    assert body["early_repayments"] == []
+    assert len(body["installments"]) == 240
+    assert len({row["payment"] for row in body["installments"][:-1]}) == 1
+
+
+@pytest.mark.asyncio
+async def test_repaying_the_whole_debt_before_the_first_instalment_leaves_no_instalments(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, loan = await _setup(session, test_user, test_workspace, Decimal("48852.47"))
+    await _with_terms(session, loan, first_payment=date(2026, 7, 2), amount="48802.47")
+    saved = await client.put(
+        f"/api/mortgage-payments/{payment.id}",
+        headers=auth_headers,
+        json=_body(
+            loan, 48802.47, 0, kind="early_repayment", fee_amount=50, early_effect="reduce_payment"
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = await client.get(f"/api/accounts/{loan.id}/loan-schedule", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["configured"] is True
+    assert body["installments"] == []
+    assert body["current_debt"] == 0
+    assert body["paid_off"] is True
+    assert body["payoff_date"] == "2026-06-02"
+    assert body["payments_due"] == 0
+    assert body["remaining_payments"] == 0
+    assert body["next_payment"] is None
+    assert body["monthly_payment"] is None
+    assert body["scheduled_balance"] == 0
+    assert body["ahead_by"] == 0
+    assert body["total_interest"] == 0
+    assert body["total_paid"] == 48802.47
+    assert body["projected_payoff_date"] is None
+    assert body["next_reset_date"] is None
+    assert body["early_repayments"] == [
+        {"date": "2026-06-02", "principal": 48802.47, "effect": "reduce_payment"}
+    ]

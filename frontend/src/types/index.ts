@@ -2934,6 +2934,14 @@ export interface LoanSchedule {
   missing_rates?: string[]
   /** ISO dates of resets whose rate should be confirmed with the lender; an override on that date replaces the estimate. */
   rates_to_confirm?: string[]
+  /** Early repayments on posted payments, by the principal each took off the debt. */
+  early_repayments?: LoanEarlyRepayment[]
+}
+
+export interface LoanEarlyRepayment {
+  date: string
+  principal: number
+  effect: 'reduce_payment' | 'reduce_term'
 }
 
 export type LoanRateType = 'fixed' | 'indexed'

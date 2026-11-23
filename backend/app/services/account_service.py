@@ -1994,6 +1994,7 @@ async def get_loan_schedule(
         "configured": False,
         "missing_rates": [],
         "rates_to_confirm": [],
+        "early_repayments": [],
     }
     loan = await session.get(Account, account["id"])
     if loan is None:
@@ -2062,30 +2063,52 @@ async def get_loan_schedule(
         schedule = timeline.installments
         today = app_today()
         # The rate and payment in force: the next instalment's, or the last's.
-        current = next((row for row in schedule if row.due_date >= today), schedule[-1])
-        current_rate = current.rate if current.rate is not None else origin_rate
-        current_rate_period = current.rate_period or origin_rate_period
-        assert current_rate is not None and current_rate_period is not None
+        # None when early repayments cleared the debt before instalment 1.
+        current = next(
+            (row for row in schedule if row.due_date >= today), schedule[-1] if schedule else None
+        )
+        current_rate = origin_rate
+        current_rate_period = origin_rate_period
         method_now = method
-        first_payment = account["loan_first_payment_date"]
-        starts = loan_schedule.interest_start(first_payment, current.number)
-        for period in sorted(periods, key=lambda terms: terms.start_date):
-            if loan_schedule.effective_start(period, first_payment) <= starts and period.amortization:
-                method_now = period.amortization
+        if current is not None:
+            current_rate = current.rate if current.rate is not None else origin_rate
+            current_rate_period = current.rate_period or origin_rate_period
+            first_payment = account["loan_first_payment_date"]
+            starts = loan_schedule.interest_start(first_payment, current.number)
+            for period in sorted(periods, key=lambda terms: terms.start_date):
+                if (
+                    loan_schedule.effective_start(period, first_payment) <= starts
+                    and period.amortization
+                ):
+                    method_now = period.amortization
         summary = loan_schedule.summarize(
             schedule,
             actual_balance=current_debt,
             today=today,
             method=method_now,
-            rate=loan_schedule.monthly_rate(current_rate, current_rate_period),
+            rate=(
+                loan_schedule.monthly_rate(current_rate, current_rate_period)
+                if current_rate is not None and current_rate_period is not None
+                else Decimal("0")
+            ),
             current=current,
+            early_repayments=timeline.early_repayments,
         )
-        next_reset = loan_terms_service.next_reset_date(
-            periods,
-            today,
-            loan_schedule.interest_start(first_payment, schedule[-1].number),
-            first_payment,
-        )
+        if schedule:
+            next_reset = loan_terms_service.next_reset_date(
+                periods,
+                today,
+                loan_schedule.interest_start(first_payment, schedule[-1].number),
+                first_payment,
+            )
+        payload["early_repayments"] = [
+            {
+                "date": repayment.date,
+                "principal": float(repayment.principal),
+                "effect": repayment.effect,
+            }
+            for repayment in timeline.early_repayments
+        ]
 
     def installment(row: loan_schedule.Installment) -> dict:
         rate = row.rate if row.rate is not None else origin_rate
@@ -2102,9 +2125,10 @@ async def get_loan_schedule(
             "rate_estimated": row.rate_estimated,
         }
 
+    in_force = summary.next_payment or current
     payload.update(
         configured=True,
-        monthly_payment=float((summary.next_payment or current).payment),
+        monthly_payment=float(in_force.payment) if in_force is not None else None,
         payments_due=summary.payments_due,
         remaining_payments=summary.remaining_payments,
         next_payment=installment(summary.next_payment) if summary.next_payment else None,
@@ -2123,7 +2147,7 @@ async def get_loan_schedule(
                 if row.rate_estimated and row.rate_reset is not None and row.rate_reset <= app_today()
             }
         ),
-        current_rate=float(current_rate),
+        current_rate=float(current_rate) if current_rate is not None else None,
         current_rate_period=current_rate_period,
         next_reset_date=next_reset,
     )
