@@ -28,6 +28,7 @@ from app.services._query_filters import (
     line_amount_primary,
     line_category_id,
     line_primary_or_amount,
+    pnl_share,
     reporting_date_col,
     resolve_viewer_category_map,
     user_pnl_parts,
@@ -826,7 +827,7 @@ async def get_income_expenses_report(
     owner_filters = (Transaction.user_id == user_id, *split_filters)
     owner_offset_rows = [] if filtered else [
         *(await session.execute(
-            select(label_expr, *owner_columns, func.sum(_TS_.share_amount))
+            select(label_expr, *owner_columns, func.sum(pnl_share(_TS_.share_amount)))
             .select_from(_TS_)
             .join(Transaction, _TS_.transaction_id == Transaction.id)
             .where(*owner_filters, _TS_.group_member_id.notin_(_viewer_member_ids(user_id)))
@@ -1164,9 +1165,10 @@ async def get_income_expenses_report(
                 Category.name,
                 Category.color,
                 Transaction.type,
+                # Out of P/L as a whole: the money that moved, all of it.
                 # Legs pair on the stored amount: converted at each leg's own
                 # date, two equal legs a day apart differ by the rate move.
-                line_primary_or_amount(),
+                line_primary_or_amount(pnl=False),
                 Transaction.account_id,
                 # Legs pair by when they were booked; the reporting date only
                 # picks the period.

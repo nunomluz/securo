@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING, Optional, cast
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, JSON, Numeric, SmallInteger, String, event, text
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.mortgage_payment_allocation import early_repayment_principal_of
 
 if TYPE_CHECKING:
     from app.models.account import Account
@@ -253,6 +254,15 @@ class Transaction(Base):
         passive_deletes=True,
         order_by="TransactionCategoryLine.position",
         lazy="selectin",
+    )
+    # The principal of the early repayments booked on this bank payment: it
+    # moved to the loan, so it is not an expense (see `_query_filters.pnl_share`).
+    # Not a column. Loaded only by queries that ask for it, with
+    # `undefer(Transaction.early_repayment_principal)`; reading it otherwise
+    # raises, so a P/L loop that forgot to load it fails instead of counting
+    # the principal.
+    early_repayment_principal: Mapped[Decimal] = column_property(
+        early_repayment_principal_of(id), deferred=True, raiseload=True
     )
 
     # Populated dynamically by the service (not DB columns).

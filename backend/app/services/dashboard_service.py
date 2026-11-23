@@ -5,7 +5,7 @@ from typing import Optional
 
 from sqlalchemy import and_, select, func, case, extract, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from app.core import row_security
 from app.core.app_clock import app_timezone, app_today
@@ -32,6 +32,7 @@ from app.services._query_filters import (
     forecast_owner_share_fractions,
     owner_split_offset_by_category,
     owner_split_offset_pnl,
+    pnl_share,
     reporting_date_col,
     reporting_date_value,
     resolve_viewer_category_map,
@@ -299,6 +300,9 @@ async def _get_forecast_transactions(
         .options(
             selectinload(Transaction.account),
             selectinload(Transaction.category),
+            # `user_pnl_parts` reads it: the principal of an early repayment
+            # is not an expense.
+            undefer(Transaction.early_repayment_principal),
         )
         .order_by(Transaction.date.asc(), Transaction.created_at.asc())
     )
@@ -624,7 +628,7 @@ async def get_summary(
     pending_categorization_result = await session.execute(
         select(
             func.count(),
-            func.coalesce(func.sum(pending_amount), 0),
+            func.coalesce(func.sum(pnl_share(pending_amount)), 0),
         )
         .select_from(Transaction)
         .where(*pending_cat_filters)

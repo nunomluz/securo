@@ -36,6 +36,7 @@ from app.services._query_filters import (
     counts_as_user_pnl,
     line_category_id,
     line_primary_or_amount,
+    pnl_share,
     reporting_date_col,
     with_category_lines,
 )
@@ -171,7 +172,7 @@ async def _owner_share_offsets(
         Transaction.date,
     )
     stmt = (
-        select(*owner_columns, func.sum(TransactionSplit.share_amount))
+        select(*owner_columns, func.sum(pnl_share(TransactionSplit.share_amount)))
         .select_from(TransactionSplit)
         .join(Transaction, TransactionSplit.transaction_id == Transaction.id)
     )

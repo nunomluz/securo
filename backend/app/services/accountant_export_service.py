@@ -174,7 +174,8 @@ async def _transaction_rows(
             select(
                 report_date.label("report_date"),
                 Account.name.label("account"),
-                func.abs(line_amount()).label("amount"),
+                # The ledger lists the money that moved, all of it.
+                func.abs(line_amount(pnl=False)).label("amount"),
                 Transaction.currency.label("currency"),
                 Category.name.label("category"),
                 func.coalesce(Payee.name, Transaction.payee).label("payee"),

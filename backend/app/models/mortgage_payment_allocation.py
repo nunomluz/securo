@@ -2,7 +2,17 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, ForeignKey, Numeric, String, UniqueConstraint, event, text
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Numeric,
+    String,
+    UniqueConstraint,
+    event,
+    func,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,6 +72,26 @@ class MortgagePaymentAllocation(Base):
         ForeignKey("transactions.id", ondelete="CASCADE"),
         unique=True,
         nullable=True,
+    )
+
+
+def early_repayment_principal_of(payment_transaction_id):
+    """SQL scalar: the principal of the early repayments booked on a payment.
+
+    Correlated with the enclosing query's ``transactions`` row, zero when the
+    payment has none. Counted whatever the payment's status: whether the row
+    reaches a total at all is decided where it is summed.
+    ``Transaction.early_repayment_principal`` and
+    ``_query_filters.early_repayment_principal`` both read it.
+    """
+    return (
+        select(func.coalesce(func.sum(MortgagePaymentAllocation.principal_amount), 0))
+        .where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_transaction_id,
+            MortgagePaymentAllocation.kind == "early_repayment",
+        )
+        .correlate_except(MortgagePaymentAllocation)
+        .scalar_subquery()
     )
 
 

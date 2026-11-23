@@ -30,6 +30,7 @@ from app.services._query_filters import (
     counts_as_user_pnl,
     line_category_id,
     line_primary_or_amount,
+    pnl_share,
     reporting_date_col,
     resolve_viewer_category_map,
     viewer_shared_spending_by_category,
@@ -235,7 +236,7 @@ async def get_category_statement(
     report_date = reporting_date_col(accounting_mode)
     # Another member's rows are stamped in their display currency (ADR 0032).
     viewer = await viewer_currency(session, primary_currency)
-    amount_expr = func.abs(func.coalesce(viewer.amount(), Transaction.amount))
+    amount_expr = pnl_share(func.abs(func.coalesce(viewer.amount(), Transaction.amount)))
     today = app_today()
 
     selected = month.replace(day=1)

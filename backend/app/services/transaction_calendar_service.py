@@ -6,7 +6,7 @@ from typing import Literal, Optional, cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from app.core.app_clock import app_today
 from app.core.config import get_settings
@@ -26,7 +26,7 @@ from app.services.dashboard_service import (
     _daily_balance_deltas_by_date,
     _get_forecast_transactions,
 )
-from app.services._query_filters import reporting_date_col, reporting_date_value
+from app.services._query_filters import pnl_fraction, reporting_date_col, reporting_date_value
 from app.services.admin_service import get_credit_card_accounting_mode
 from app.services.fx_rate_service import convert as fx_convert
 from app.services.viewer_currency import ViewerCurrency, viewer_currency
@@ -158,7 +158,9 @@ async def get_transaction_calendar(
                     day.actual_transfer_net += transfer_delta
                     day.has_transfer = True
                 elif tx.source != "opening_balance":
-                    part_amount = amount_primary * ratio
+                    # Only what counts as P/L: an early repayment's principal
+                    # moved to the loan and is not an expense.
+                    part_amount = amount_primary * ratio * float(pnl_fraction(tx))
                     if tx.type == "credit":
                         day.income += part_amount
                         day.actual_income += part_amount
@@ -202,12 +204,14 @@ async def get_transaction_calendar(
                     day.projected_transfer_net += delta
                     day.has_transfer = True
                 elif tx.type == "credit":
-                    day.income += amount_primary * ratio
-                    day.projected_income += amount_primary * ratio
+                    part_amount = amount_primary * ratio * float(pnl_fraction(tx))
+                    day.income += part_amount
+                    day.projected_income += part_amount
                     day.has_income = True
                 else:
-                    day.expense += amount_primary * ratio
-                    day.projected_expense += amount_primary * ratio
+                    part_amount = amount_primary * ratio * float(pnl_fraction(tx))
+                    day.expense += part_amount
+                    day.projected_expense += part_amount
                     day.has_expense = True
         day.projected_count += 1
         day.items.append(
@@ -345,6 +349,8 @@ async def _load_actual_transactions(
             selectinload(Transaction.account),
             selectinload(Transaction.category),
             selectinload(Transaction.payee_entity),
+            # The day's expense leaves out an early repayment's principal.
+            undefer(Transaction.early_repayment_principal),
         )
         .order_by(activity_date_col.asc(), Transaction.created_at.asc())
     )
