@@ -1,0 +1,28 @@
+# 0066. A loan's rate comes from contract periods, overrides and a shared index table
+
+- Status: Accepted
+- Date: 2026-11-23
+- Origin: feat/variable-rate-loans
+
+## Context
+
+A loan schedule assumed one rate for the whole life of the loan. A mortgage runs for decades and its rate changes: fixed for a while, then an index (Euribor) plus a spread that resets every few months, with renegotiations along the way. One rate on the account makes the schedule wrong as soon as any of that happens. Published index values are not workspace data: every workspace reads the same Euribor.
+
+## Decision
+
+A loan's terms are a timeline. `loan_contract_periods` holds the periods (a start date, fixed or indexed, the rate or the index with its spread and reset interval) and `loan_rate_overrides` holds rates the person states for a date when the index has not been published. Both carry `workspace_id`. `reference_rates` holds published index values by month and has no `workspace_id`; it is reference data shared by every workspace (listed with its reason in `tests/test_workspace_boundary_schema.py`).
+
+The schedule is rebuilt from the timeline whenever it is read, in `backend/app/services/loan_schedule.py`; nothing stores the resulting instalments. `backend/app/services/loan_terms_service.py` replaces a loan's whole set of periods, or of overrides, in one call and validates the set as a whole. A loan with no periods delegates to `build_schedule` with the account's own terms, so plain loans give the schedule they always gave.
+
+Routes: `GET|PUT /api/accounts/{id}/loan-periods`, `GET|PUT /api/accounts/{id}/loan-rate-overrides` (writes behind `current_writable_workspace`, an invalid set is a 422), and `GET /api/reference-rates?index_code=` (read only, open to any access token like the other reference data).
+
+## Consequences
+
+- Changing a period or an override changes every past and future instalment the next time the schedule is read; there is no history of earlier schedules.
+- Replacing the set at once keeps the timeline consistent; there is no per-row edit route.
+- An index value that is missing is reported by the schedule as missing and projected, not guessed silently.
+- The index table is global, so filling it is an instance-level job, not a workspace one.
+
+## Enforced by
+
+`backend/tests/test_loan_timeline.py`: the schedule across periods, resets and overrides, and plain loans matching `build_schedule`. `backend/tests/test_loan_terms_service.py`: validation of sets, workspace isolation, the routes, the write gate and the token scope. `backend/tests/test_write_permission_coverage.py`: the two PUT routes carry a write gate.

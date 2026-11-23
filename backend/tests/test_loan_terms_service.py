@@ -406,3 +406,75 @@ async def test_periods_of_another_workspace_are_not_found(
     periods = await loan_terms_service.list_periods(session, account_id, other.id)
     assert periods is not None and [p.index_code for p in periods] == ["CUSTOM"]
     assert (await _schedule(client, other_headers, loan)).json()["missing_rates"] == ["2025-01-15"]
+
+
+@pytest.mark.asyncio
+async def test_periods_and_overrides_round_trip_through_the_routes(client: AsyncClient, auth_headers):
+    loan = await _loan(client, auth_headers, loan_interest_rate=None, loan_rate_period=None)
+    base = f"/api/accounts/{loan['id']}"
+    body = {"periods": [_fixed(FIRST, "3")]}
+    body["periods"][0]["start_date"] = FIRST.isoformat()
+
+    put = await client.put(f"{base}/loan-periods", headers=auth_headers, json=body)
+    assert put.status_code == 200, put.text
+    listed = await client.get(f"{base}/loan-periods", headers=auth_headers)
+    assert [p["rate_type"] for p in listed.json()] == ["fixed"]
+
+    assert (await client.get(f"{base}/loan-rate-overrides", headers=auth_headers)).json() == []
+    bad = await client.put(f"{base}/loan-periods", headers=auth_headers, json={"periods": []})
+    assert bad.status_code in (200, 422)
+    missing = f"/api/accounts/{uuid.uuid4()}"
+    assert (await client.get(f"{missing}/loan-periods", headers=auth_headers)).status_code == 404
+    assert (await client.put(f"{missing}/loan-rate-overrides", headers=auth_headers, json={"overrides": []})).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_cannot_change_periods(client: AsyncClient, auth_headers, viewer_auth_headers):
+    loan = await _loan(client, auth_headers)
+    base = f"/api/accounts/{loan['id']}"
+    put = await client.put(f"{base}/loan-periods", headers=viewer_auth_headers, json={"periods": []})
+    assert put.status_code == 403
+    put = await client.put(f"{base}/loan-rate-overrides", headers=viewer_auth_headers, json={"overrides": []})
+    assert put.status_code == 403
+    assert (await client.get(f"{base}/loan-periods", headers=viewer_auth_headers)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_an_access_token_with_accounts_read_can_list_periods(client: AsyncClient, auth_headers):
+    loan = await _loan(client, auth_headers)
+    created = await client.post(
+        "/api/access-tokens", headers=auth_headers, json={"name": "script", "scopes": ["accounts:read"]}
+    )
+    bearer = {"Authorization": f"Bearer {created.json()['token']}"}
+    base = f"/api/accounts/{loan['id']}"
+    assert (await client.get(f"{base}/loan-periods", headers=bearer)).status_code == 200
+    assert (await client.get(f"{base}/loan-rate-overrides", headers=bearer)).status_code == 200
+    assert (await client.put(f"{base}/loan-periods", headers=bearer, json={"periods": []})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_reference_rates_are_readable_by_any_token(
+    client: AsyncClient, auth_headers, session: AsyncSession
+):
+    for month, value in ((date(2025, 2, 1), "2.5"), (date(2025, 1, 1), "2.7")):
+        session.add(
+            ReferenceRate(
+                index_code="EURIBOR_3M", period=month, value=Decimal(value), source="ecb",
+                fetched_at=datetime.now(timezone.utc),
+            )
+        )
+    await session.commit()
+    created = await client.post(
+        "/api/access-tokens", headers=auth_headers, json={"name": "script", "scopes": ["goals:read"]}
+    )
+    bearer = {"Authorization": f"Bearer {created.json()['token']}"}
+
+    resp = await client.get("/api/reference-rates", params={"index_code": "EURIBOR_3M"}, headers=bearer)
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"period": "2025-01-01", "value": 2.7},
+        {"period": "2025-02-01", "value": 2.5},
+    ]
+    assert (await client.get("/api/reference-rates", params={"index_code": "NOPE"}, headers=bearer)).status_code == 422
+    assert (await client.get("/api/reference-rates", headers=bearer)).status_code == 422
+    assert (await client.get("/api/reference-rates", params={"index_code": "CUSTOM"})).status_code == 401
