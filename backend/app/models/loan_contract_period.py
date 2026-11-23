@@ -9,14 +9,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
-RATE_TYPES = ("fixed", "indexed")
-INDEX_CODES = ("EURIBOR_1M", "EURIBOR_3M", "EURIBOR_6M", "EURIBOR_12M", "CUSTOM")
-INDEX_TENOR_MONTHS = {
-    "EURIBOR_1M": 1,
-    "EURIBOR_3M": 3,
-    "EURIBOR_6M": 6,
-    "EURIBOR_12M": 12,
-}
+# Defined with the schedule engine, which must not import the models;
+# re-exported here for code that reads them next to the table.
+from app.services.loan_schedule import INDEX_CODES, INDEX_TENOR_MONTHS, RATE_TYPES
+
+__all__ = ["INDEX_CODES", "INDEX_TENOR_MONTHS", "RATE_TYPES", "LoanContractPeriod"]
 
 
 class LoanContractPeriod(Base):

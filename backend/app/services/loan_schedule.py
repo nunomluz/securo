@@ -13,8 +13,6 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from types import MappingProxyType
 from typing import NamedTuple, Optional, Union
 
-from app.models.loan_contract_period import INDEX_TENOR_MONTHS
-
 LOAN_KINDS = ("mortgage", "auto", "personal", "student", "other")
 # How the contract quotes its rate. Brazilian contracts usually quote a monthly
 # rate or an effective yearly one; US loans quote a nominal yearly rate (APR).
@@ -23,6 +21,16 @@ RATE_PERIODS = ("monthly", "yearly_effective", "yearly_nominal")
 # payment falls every month (Sistema de Amortização Constante).
 AMORTIZATION_METHODS = ("price", "sac")
 MAX_TERM_MONTHS = 600
+# A contract period's rate: a fixed rate, or an index plus a spread.
+RATE_TYPES = ("fixed", "indexed")
+# CUSTOM has no published values: its rates come only from overrides.
+INDEX_CODES = ("EURIBOR_1M", "EURIBOR_3M", "EURIBOR_6M", "EURIBOR_12M", "CUSTOM")
+INDEX_TENOR_MONTHS = {
+    "EURIBOR_1M": 1,
+    "EURIBOR_3M": 3,
+    "EURIBOR_6M": 6,
+    "EURIBOR_12M": 12,
+}
 
 _CENT = Decimal("0.01")
 # A projection that ends within this much of zero is treated as paid off: the
