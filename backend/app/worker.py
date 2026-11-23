@@ -88,13 +88,20 @@ if feature_flag("PLUGINS_ENABLED"):
         "schedule": 60 * 5,
     }
 
-if feature_flag("EURIBOR_SYNC_ENABLED"):
-    # Only scheduled when the switch is on (ADR 0067), so an instance without
-    # it makes no call to the ECB.
-    celery_app.conf.beat_schedule["sync-euribor-rates-daily"] = {
-        "task": "app.tasks.reference_rate_tasks.sync_euribor_rates",
-        "schedule": 60 * 60 * 24,
-    }
+def optional_beat_entries() -> dict[str, dict]:
+    """Beat entries that exist only when their switch is on (ADR 0004)."""
+    entries: dict[str, dict] = {}
+    if feature_flag("EURIBOR_SYNC_ENABLED"):
+        # Only scheduled when the switch is on (ADR 0067), so an instance
+        # without it makes no call to the ECB.
+        entries["sync-euribor-rates-daily"] = {
+            "task": "app.tasks.reference_rate_tasks.sync_euribor_rates",
+            "schedule": 60 * 60 * 24,
+        }
+    return entries
+
+
+celery_app.conf.beat_schedule.update(optional_beat_entries())
 
 celery_app.conf.include = [
     "app.tasks.sync_tasks",

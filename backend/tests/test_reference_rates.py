@@ -1,4 +1,3 @@
-import importlib
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -120,16 +119,12 @@ async def test_sync_does_nothing_when_switched_off(session, test_account, test_w
 
 
 def test_the_beat_has_no_euribor_job_by_default(monkeypatch):
-    import app.worker as worker
+    from app.worker import optional_beat_entries
 
     monkeypatch.delenv("EURIBOR_SYNC_ENABLED", raising=False)
-    worker = importlib.reload(worker)
-    assert "sync-euribor-rates-daily" not in worker.celery_app.conf.beat_schedule
+    assert "sync-euribor-rates-daily" not in optional_beat_entries()
 
     monkeypatch.setenv("EURIBOR_SYNC_ENABLED", "true")
-    worker = importlib.reload(worker)
-    assert worker.celery_app.conf.beat_schedule["sync-euribor-rates-daily"]["task"] == (
-        "app.tasks.reference_rate_tasks.sync_euribor_rates"
-    )
-    monkeypatch.delenv("EURIBOR_SYNC_ENABLED")
-    importlib.reload(worker)
+    entry = optional_beat_entries()["sync-euribor-rates-daily"]
+    assert entry["task"] == "app.tasks.reference_rate_tasks.sync_euribor_rates"
+    assert entry["schedule"] == 60 * 60 * 24
