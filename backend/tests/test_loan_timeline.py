@@ -355,6 +355,38 @@ def test_a_custom_index_without_overrides_lists_only_the_reset_that_needs_one():
     assert timeline.installments == []
 
 
+def test_a_missing_reset_before_its_period_is_listed_at_the_period_start():
+    def build(overrides: dict[date, Decimal]):
+        return build_timeline(
+            principal=Decimal("12000"),
+            rate_percent=Decimal("5"),
+            rate_period="yearly_nominal",
+            term_months=12,
+            first_payment_date=FIRST,
+            method="price",
+            periods=[
+                _indexed(
+                    date(2025, 3, 15),
+                    code="CUSTOM",
+                    spread="0",
+                    reset_months=6,
+                    anchor=date(2024, 11, 15),
+                )
+            ],
+            overrides=overrides,
+        )
+
+    # The reset counted from the anchor falls on Nov 15, before the period;
+    # the earliest date an override can sit on is the period's start.
+    missing = build({})
+    assert missing.missing_rates == [date(2025, 3, 15)]
+    assert missing.installments == []
+
+    resolved = build({date(2025, 3, 15): Decimal("4.000")})
+    assert resolved.missing_rates == []
+    assert resolved.installments[2].rate == Decimal("4.000")
+
+
 def test_a_renegotiation_can_move_the_maturity_and_the_method():
     renegotiated = add_months(FIRST, 12)
     new_maturity = date(2030, 12, 15)

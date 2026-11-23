@@ -217,6 +217,9 @@ def _resolve_rate(
     month = add_months(date(reset.year, reset.month, 1), -terms.lookback_months)
     months = known_months.get(code, [])
     value = index_values.get((code, month))
+    # A reset counted from an earlier anchor may fall before the period, but an
+    # override for it can only be dated from the period's start: report that.
+    enterable = max(reset, terms.start_date)
     projected = False
     if value is None:
         if months and month > months[-1]:
@@ -224,12 +227,12 @@ def _resolve_rate(
             value = index_values[(code, months[-1])]
             projected = True
         elif months:
-            return _Missing(reset, carry=False)  # a gap in the published values
+            return _Missing(enterable, carry=False)  # a gap in the published values
         elif latest_override is not None:
             # No values for this index at all (CUSTOM): carry the last override.
             return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, True)
         else:
-            return _Missing(reset, carry=True)
+            return _Missing(enterable, carry=True)
 
     total = value + (terms.spread or Decimal("0"))
     if terms.floor_at_zero and total < 0:
