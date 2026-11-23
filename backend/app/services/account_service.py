@@ -47,7 +47,7 @@ from app.services._query_filters import (
     signed_amount_expr,
     with_category_lines,
 )
-from app.services import loan_schedule, mortgage_service
+from app.services import loan_schedule, loan_terms_service, mortgage_service
 from app.services.credit_card_service import (
     apply_effective_date,
     cc_cycle_bill_due_dates,
@@ -1971,7 +1971,10 @@ async def get_loan_schedule(
 ) -> Optional[dict]:
     """The loan's contract schedule next to what its ledger says is owed.
 
-    None when the account does not exist in this workspace or is not a loan.
+    A loan with no contract periods, rate overrides or early repayments keeps
+    the single-rate schedule (``build_schedule``); any of them builds it across
+    rate periods and resets (``build_timeline``). None when the account does
+    not exist in this workspace or is not a loan.
     """
     account = await get_account_with_balances(session, account_id, workspace_id)
     if not account or account["type"] != "loan":
@@ -1982,7 +1985,12 @@ async def get_loan_schedule(
         "currency": account["currency"],
         "current_debt": float(current_debt),
         "configured": False,
+        "missing_rates": [],
     }
+    loan = await session.get(Account, account["id"])
+    if loan is None:
+        return None
+    periods, index_values, overrides, repayments = await loan_terms_service.schedule_inputs(session, loan)
     required = (
         "loan_original_amount",
         "loan_interest_rate",
@@ -1991,31 +1999,80 @@ async def get_loan_schedule(
         "loan_first_payment_date",
         "loan_amortization",
     )
+    if any(period.start_date == account["loan_first_payment_date"] for period in periods):
+        # A period covers the contract from instalment 1: no origin rate is used.
+        required = tuple(
+            field for field in required if field not in ("loan_interest_rate", "loan_rate_period")
+        )
     missing = [field for field in required if account.get(field) is None]
     if missing:
         payload["missing"] = missing
         return payload
 
     method = account["loan_amortization"]
-    schedule = loan_schedule.build_schedule(
-        principal=Decimal(str(account["loan_original_amount"])),
-        rate_percent=Decimal(str(account["loan_interest_rate"])),
-        rate_period=account["loan_rate_period"],
-        term_months=account["loan_term_months"],
-        first_payment_date=account["loan_first_payment_date"],
-        method=method,
+    origin_rate = (
+        Decimal(str(account["loan_interest_rate"])) if account["loan_interest_rate"] is not None else None
     )
-    summary = loan_schedule.summarize(
-        schedule,
-        actual_balance=current_debt,
-        today=app_today(),
-        method=method,
-        rate=loan_schedule.monthly_rate(
-            Decimal(str(account["loan_interest_rate"])), account["loan_rate_period"]
-        ),
-    )
+    origin_rate_period = account["loan_rate_period"]
+    next_reset = None
+    if not periods and not overrides and not repayments:
+        assert origin_rate is not None
+        schedule = loan_schedule.build_schedule(
+            principal=Decimal(str(account["loan_original_amount"])),
+            rate_percent=origin_rate,
+            rate_period=origin_rate_period,
+            term_months=account["loan_term_months"],
+            first_payment_date=account["loan_first_payment_date"],
+            method=method,
+        )
+        summary = loan_schedule.summarize(
+            schedule,
+            actual_balance=current_debt,
+            today=app_today(),
+            method=method,
+            rate=loan_schedule.monthly_rate(origin_rate, origin_rate_period),
+        )
+        current = schedule[0]
+        current_rate, current_rate_period = origin_rate, origin_rate_period
+    else:
+        timeline = loan_schedule.build_timeline(
+            principal=Decimal(str(account["loan_original_amount"])),
+            rate_percent=origin_rate,
+            rate_period=origin_rate_period,
+            term_months=account["loan_term_months"],
+            first_payment_date=account["loan_first_payment_date"],
+            method=method,
+            periods=periods,
+            index_values=index_values,
+            overrides=overrides,
+            early_repayments=repayments,
+        )
+        if timeline.missing_rates:
+            payload["missing_rates"] = timeline.missing_rates
+            return payload
+        schedule = timeline.installments
+        today = app_today()
+        # The rate and payment in force: the next instalment's, or the last's.
+        current = next((row for row in schedule if row.due_date >= today), schedule[-1])
+        current_rate = current.rate if current.rate is not None else origin_rate
+        current_rate_period = current.rate_period or origin_rate_period
+        assert current_rate is not None and current_rate_period is not None
+        method_now = method
+        for period in sorted(periods, key=lambda terms: terms.start_date):
+            if period.start_date <= current.due_date and period.amortization:
+                method_now = period.amortization
+        summary = loan_schedule.summarize(
+            schedule,
+            actual_balance=current_debt,
+            today=today,
+            method=method_now,
+            rate=loan_schedule.monthly_rate(current_rate, current_rate_period),
+            current=current,
+        )
+        next_reset = loan_terms_service.next_reset_date(periods, today, schedule[-1].due_date)
 
     def installment(row: loan_schedule.Installment) -> dict:
+        rate = row.rate if row.rate is not None else origin_rate
         return {
             "number": row.number,
             "due_date": row.due_date,
@@ -2023,11 +2080,14 @@ async def get_loan_schedule(
             "interest": float(row.interest),
             "principal": float(row.principal),
             "balance": float(row.balance),
+            "rate": float(rate) if rate is not None else None,
+            "rate_period": row.rate_period or origin_rate_period,
+            "projected_rate": row.projected_rate,
         }
 
     payload.update(
         configured=True,
-        monthly_payment=float((summary.next_payment or schedule[0]).payment),
+        monthly_payment=float((summary.next_payment or current).payment),
         payments_due=summary.payments_due,
         remaining_payments=summary.remaining_payments,
         next_payment=installment(summary.next_payment) if summary.next_payment else None,
@@ -2039,6 +2099,9 @@ async def get_loan_schedule(
         projected_payoff_date=summary.projected_payoff_date,
         paid_off=summary.paid_off,
         installments=[installment(row) for row in schedule],
+        current_rate=float(current_rate),
+        current_rate_period=current_rate_period,
+        next_reset_date=next_reset,
     )
     return payload
 

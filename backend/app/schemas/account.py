@@ -227,6 +227,11 @@ class LoanInstallmentRead(BaseModel):
     interest: float
     principal: float
     balance: float
+    # The rate that applied (percent) and how the contract quotes it.
+    rate: Optional[float] = None
+    rate_period: Optional[str] = None
+    # True when an index value is not published yet and the latest is carried.
+    projected_rate: bool = False
 
 
 class LoanScheduleRead(BaseModel):
@@ -252,6 +257,14 @@ class LoanScheduleRead(BaseModel):
     projected_payoff_date: Optional[date] = None
     paid_off: bool = False
     installments: list[LoanInstallmentRead] = []
+    # Resets with no index value and no override: the schedule waits for them
+    # (configured stays false), the way `missing` waits for terms.
+    missing_rates: list[date] = []
+    # The rate of the next instalment (or the last one, once the term is over).
+    current_rate: Optional[float] = None
+    current_rate_period: Optional[str] = None
+    # The next date an indexed rate is set, within the term; null when none.
+    next_reset_date: Optional[date] = None
 
 
 class LoanBalanceUpdate(BaseModel):

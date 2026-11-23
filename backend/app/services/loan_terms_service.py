@@ -1,0 +1,371 @@
+"""A loan's contract periods and rate overrides, and what the schedule reads from them.
+
+Periods and overrides are each replaced as a whole set, validated together
+before anything is written. The schedule itself stays computed on read by
+``loan_schedule.build_timeline``; this module gathers its inputs.
+"""
+
+import uuid
+from collections.abc import Sequence
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.account import Account
+from app.models.loan_contract_period import LoanContractPeriod
+from app.models.loan_rate_override import LoanRateOverride
+from app.models.reference_rate import ReferenceRate
+from app.schemas.loan_terms import LoanContractPeriodsReplace, LoanRateOverridesReplace
+from app.services.loan_schedule import (
+    INDEX_TENOR_MONTHS,
+    MAX_TERM_MONTHS,
+    ContractTerms,
+    EarlyRepayment,
+    add_months,
+)
+
+# An indexed period quotes index + spread as a nominal yearly rate.
+INDEXED_RATE_PERIOD = "yearly_nominal"
+
+
+async def _loan(session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID) -> Optional[Account]:
+    result = await session.execute(
+        select(Account).where(
+            Account.id == account_id,
+            Account.workspace_id == workspace_id,
+            Account.type == "loan",
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def _periods(
+    session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
+) -> list[LoanContractPeriod]:
+    result = await session.execute(
+        select(LoanContractPeriod)
+        .where(
+            LoanContractPeriod.loan_account_id == account_id,
+            LoanContractPeriod.workspace_id == workspace_id,
+        )
+        .order_by(LoanContractPeriod.start_date)
+    )
+    return list(result.scalars().all())
+
+
+async def _overrides(
+    session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
+) -> list[LoanRateOverride]:
+    result = await session.execute(
+        select(LoanRateOverride)
+        .where(
+            LoanRateOverride.loan_account_id == account_id,
+            LoanRateOverride.workspace_id == workspace_id,
+        )
+        .order_by(LoanRateOverride.effective_date)
+    )
+    return list(result.scalars().all())
+
+
+def _orphaned(days: Sequence[date], periods: Sequence[LoanContractPeriod]) -> list[date]:
+    """The dates outside every indexed period (from its start to the next period's)."""
+    ordered = sorted(periods, key=lambda period: period.start_date)
+    orphaned = []
+    for day in days:
+        covering = next((p for p in reversed(ordered) if p.start_date <= day), None)
+        if covering is None or covering.rate_type != "indexed":
+            orphaned.append(day)
+    return orphaned
+
+
+def _period_rows(
+    account: Account, workspace_id: uuid.UUID, data: LoanContractPeriodsReplace
+) -> list[LoanContractPeriod]:
+    """The new periods, or ValueError naming the first problem found."""
+    if not data.periods:
+        return []
+    first_payment = account.loan_first_payment_date
+    if first_payment is None:
+        raise ValueError("Set the loan's first payment date before adding contract periods")
+    starts = [period.start_date for period in data.periods]
+    duplicates = sorted({day for day in starts if starts.count(day) > 1})
+    if duplicates:
+        listed = ", ".join(day.isoformat() for day in duplicates)
+        raise ValueError(f"More than one contract period starts on {listed}")
+
+    rows = []
+    for period in data.periods:
+        start = period.start_date.isoformat()
+        if period.start_date < first_payment:
+            raise ValueError(
+                f"The period from {start} starts before the first payment ({first_payment.isoformat()})"
+            )
+        if period.term_end_date is not None:
+            if period.term_end_date < period.start_date:
+                raise ValueError(f"The period from {start} has a term_end_date before its start")
+            if period.term_end_date > add_months(first_payment, MAX_TERM_MONTHS - 1):
+                raise ValueError(
+                    f"The period from {start} has a term_end_date beyond {MAX_TERM_MONTHS} months of payments"
+                )
+
+        if period.rate_type == "fixed":
+            if period.fixed_rate is None or period.rate_period is None:
+                raise ValueError(f"The fixed period from {start} needs fixed_rate and rate_period")
+            for field in ("index_code", "spread", "reset_months", "reset_anchor_date"):
+                if getattr(period, field) is not None:
+                    raise ValueError(f"The fixed period from {start} cannot have {field}")
+            rate_period = period.rate_period
+        else:
+            if period.fixed_rate is not None:
+                raise ValueError(f"The indexed period from {start} cannot have fixed_rate")
+            if period.index_code is None or period.spread is None:
+                raise ValueError(f"The indexed period from {start} needs index_code and spread")
+            if period.rate_period not in (None, INDEXED_RATE_PERIOD):
+                raise ValueError(
+                    f"The indexed period from {start} quotes a {INDEXED_RATE_PERIOD} rate"
+                )
+            if period.reset_months is None and period.index_code not in INDEX_TENOR_MONTHS:
+                raise ValueError(f"The {period.index_code} period from {start} needs reset_months")
+            if period.reset_anchor_date is not None and period.reset_anchor_date > period.start_date:
+                raise ValueError(
+                    f"The period from {start} has a reset_anchor_date after its start"
+                )
+            rate_period = INDEXED_RATE_PERIOD
+
+        rows.append(
+            LoanContractPeriod(
+                workspace_id=workspace_id,
+                loan_account_id=account.id,
+                start_date=period.start_date,
+                rate_type=period.rate_type,
+                fixed_rate=period.fixed_rate,
+                rate_period=rate_period,
+                index_code=period.index_code,
+                spread=period.spread,
+                reset_months=period.reset_months,
+                lookback_months=period.lookback_months,
+                floor_at_zero=period.floor_at_zero,
+                reset_anchor_date=period.reset_anchor_date,
+                term_end_date=period.term_end_date,
+                amortization=period.amortization,
+            )
+        )
+    return rows
+
+
+async def list_periods(
+    session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
+) -> Optional[list[LoanContractPeriod]]:
+    """The loan's contract periods by start date; None when it is not a loan here."""
+    if await _loan(session, account_id, workspace_id) is None:
+        return None
+    return await _periods(session, account_id, workspace_id)
+
+
+async def replace_periods(
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    data: LoanContractPeriodsReplace,
+    *,
+    commit: bool = True,
+) -> Optional[list[LoanContractPeriod]]:
+    """Replace the loan's contract periods with ``data``, validated as a set.
+
+    Raises ValueError, writing nothing, when a period is inconsistent or when
+    a rate override would no longer sit in an indexed period. ``commit=False``
+    only flushes, for a caller that owns the transaction.
+    """
+    account = await _loan(session, account_id, workspace_id)
+    if account is None:
+        return None
+    rows = _period_rows(account, workspace_id, data)
+    overrides = await _overrides(session, account_id, workspace_id)
+    orphaned = _orphaned([override.effective_date for override in overrides], rows)
+    if orphaned:
+        listed = ", ".join(day.isoformat() for day in orphaned)
+        raise ValueError(
+            f"Rate overrides on {listed} would no longer sit in an indexed period; remove them first"
+        )
+
+    await session.execute(
+        delete(LoanContractPeriod).where(
+            LoanContractPeriod.loan_account_id == account_id,
+            LoanContractPeriod.workspace_id == workspace_id,
+        )
+    )
+    session.add_all(rows)
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
+    return sorted(rows, key=lambda row: row.start_date)
+
+
+async def list_overrides(
+    session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
+) -> Optional[list[LoanRateOverride]]:
+    """The loan's rate overrides by date; None when it is not a loan here."""
+    if await _loan(session, account_id, workspace_id) is None:
+        return None
+    return await _overrides(session, account_id, workspace_id)
+
+
+async def replace_overrides(
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    data: LoanRateOverridesReplace,
+    *,
+    commit: bool = True,
+) -> Optional[list[LoanRateOverride]]:
+    """Replace the loan's rate overrides with ``data``, validated as a set.
+
+    Each override must fall in an indexed period: on or after its start and
+    before the next period's. Raises ValueError, writing nothing, otherwise.
+    """
+    if await _loan(session, account_id, workspace_id) is None:
+        return None
+    days = [override.effective_date for override in data.overrides]
+    duplicates = sorted({day for day in days if days.count(day) > 1})
+    if duplicates:
+        listed = ", ".join(day.isoformat() for day in duplicates)
+        raise ValueError(f"More than one rate override on {listed}")
+    orphaned = _orphaned(days, await _periods(session, account_id, workspace_id))
+    if orphaned:
+        listed = ", ".join(day.isoformat() for day in orphaned)
+        raise ValueError(f"Rate overrides on {listed} do not fall in an indexed contract period")
+
+    await session.execute(
+        delete(LoanRateOverride).where(
+            LoanRateOverride.loan_account_id == account_id,
+            LoanRateOverride.workspace_id == workspace_id,
+        )
+    )
+    rows = [
+        LoanRateOverride(
+            workspace_id=workspace_id,
+            loan_account_id=account_id,
+            effective_date=override.effective_date,
+            rate=override.rate,
+        )
+        for override in sorted(data.overrides, key=lambda override: override.effective_date)
+    ]
+    session.add_all(rows)
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
+    return rows
+
+
+def _terms(period: LoanContractPeriod) -> ContractTerms:
+    return ContractTerms(
+        start_date=period.start_date,
+        rate_type=period.rate_type,
+        fixed_rate=period.fixed_rate,
+        rate_period=period.rate_period,
+        index_code=period.index_code,
+        spread=period.spread,
+        reset_months=period.reset_months,
+        lookback_months=period.lookback_months,
+        floor_at_zero=period.floor_at_zero,
+        reset_anchor_date=period.reset_anchor_date,
+        term_end_date=period.term_end_date,
+        amortization=period.amortization,
+    )
+
+
+def _first_index_months(terms: Sequence[ContractTerms]) -> dict[str, date]:
+    """Per published index, the earliest month any of its resets reads."""
+    earliest: dict[str, date] = {}
+    for period in terms:
+        code = period.index_code
+        if period.rate_type != "indexed" or code not in INDEX_TENOR_MONTHS:
+            continue
+        # Every reset is on or after the anchor (the start by default).
+        anchor = period.reset_anchor_date or period.start_date
+        month = add_months(anchor.replace(day=1), -period.lookback_months)
+        earliest[code] = min(month, earliest.get(code, month))
+    return earliest
+
+
+async def schedule_inputs(
+    session: AsyncSession, account: Account
+) -> tuple[
+    list[ContractTerms],
+    dict[tuple[str, date], Decimal],
+    dict[date, Decimal],
+    list[EarlyRepayment],
+]:
+    """What ``build_timeline`` needs beyond the origin terms on the account.
+
+    Index values are read only for the indices the periods use, from the
+    earliest month one of their resets reads (or the latest value published
+    before it, which such a reset carries forward).
+    """
+    periods = [_terms(period) for period in await _periods(session, account.id, account.workspace_id)]
+    overrides = {
+        override.effective_date: override.rate
+        for override in await _overrides(session, account.id, account.workspace_id)
+    }
+
+    index_values: dict[tuple[str, date], Decimal] = {}
+    earliest = _first_index_months(periods)
+    if earliest:
+        # A value published before the earliest month still counts: a reset
+        # with no value yet carries the latest one, however old.
+        carried = await session.execute(
+            select(ReferenceRate.index_code, func.max(ReferenceRate.period))
+            .where(
+                or_(
+                    *(
+                        and_(ReferenceRate.index_code == code, ReferenceRate.period < month)
+                        for code, month in earliest.items()
+                    )
+                )
+            )
+            .group_by(ReferenceRate.index_code)
+        )
+        for code, month in carried.all():
+            earliest[code] = month
+        result = await session.execute(
+            select(ReferenceRate.index_code, ReferenceRate.period, ReferenceRate.value).where(
+                or_(
+                    *(
+                        and_(ReferenceRate.index_code == code, ReferenceRate.period >= month)
+                        for code, month in earliest.items()
+                    )
+                )
+            )
+        )
+        index_values = {(code, month): value for code, month, value in result.all()}
+    return periods, index_values, overrides, []
+
+
+def next_reset_date(terms: Sequence[ContractTerms], today: date, last_due: date) -> Optional[date]:
+    """The first date on or after ``today`` (and by ``last_due``) an indexed rate is set.
+
+    That is an indexed period's start, or a reset inside it counted every
+    ``reset_months`` (the tenor by default) from its anchor.
+    """
+    ordered = sorted(terms, key=lambda period: period.start_date)
+    for position, period in enumerate(ordered):
+        if period.rate_type != "indexed":
+            continue
+        end = ordered[position + 1].start_date if position + 1 < len(ordered) else None
+        every = period.reset_months or INDEX_TENOR_MONTHS.get(period.index_code or "")
+        if every is None:
+            continue
+        anchor = period.reset_anchor_date or period.start_date
+        candidate = period.start_date
+        step = 0
+        while candidate < today:
+            step += 1
+            candidate = add_months(anchor, step * every)
+        if (end is None or candidate < end) and candidate <= last_due:
+            return candidate
+    return None
