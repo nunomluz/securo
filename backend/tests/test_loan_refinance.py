@@ -1,6 +1,6 @@
 import inspect
 import uuid
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -270,7 +270,7 @@ async def test_create_transfer_and_close_account_still_commit_by_default(
             from_account_id=uuid.UUID(a.json()["id"]),
             to_account_id=uuid.UUID(b.json()["id"]),
             amount=Decimal("5"),
-            date=date.today(),
+            date=app_today(),
             description="t",
         )
         await transaction_service.create_transfer(session, test_workspace.id, test_user.id, transfer, commit=False)
@@ -286,3 +286,47 @@ async def test_create_transfer_and_close_account_still_commit_by_default(
         assert committed["count"] == before + 1
     finally:
         session.commit = original  # type: ignore[method-assign]
+
+
+@pytest.mark.asyncio
+async def test_an_fx_fetch_commits_before_any_write_and_a_late_failure_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+):
+    from app.services import fx_rate_service
+
+    old = await _old_loan(client, auth_headers)
+    old_id = uuid.UUID(old["id"])
+    before = await _counts(session)
+
+    # A missing rate: the fetch commits whatever is pending, like sync_rates does.
+    pending_at_fetch: list[int] = []
+
+    async def committing_resolve(sess, from_currency, to_currency, target_date=None, **kwargs):
+        # The first lookup fetches (and commits); the rate is stored after that.
+        if pending_at_fetch:
+            return Decimal("1")
+        pending_at_fetch.append(len(sess.new) + len(sess.dirty))
+        await sess.commit()
+        return Decimal("1")
+
+    monkeypatch.setattr("app.services.loan_terms_service._resolve_rate", committing_resolve)
+    monkeypatch.setattr(fx_rate_service, "_resolve_rate", committing_resolve)
+
+    async def failing_close(*args, **kwargs):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(account_service, "close_account", failing_close)
+
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance", headers=auth_headers, json=_refinance_body()
+    )
+    assert response.status_code == 422
+    assert pending_at_fetch and pending_at_fetch[0] == 0
+    assert await _counts(session) == before
+    session.expire_all()
+    old_row = await session.get(Account, old_id)
+    assert old_row is not None
+    assert old_row.is_closed is False

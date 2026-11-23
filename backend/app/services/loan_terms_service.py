@@ -20,6 +20,7 @@ from app.models.loan_rate_override import LoanRateOverride
 from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.reference_rate import ReferenceRate
 from app.models.transaction import Transaction
+from app.models.user import User
 from app.core.app_clock import app_today
 from app.schemas.account import AccountCreate
 from app.schemas.loan_terms import (
@@ -28,6 +29,7 @@ from app.schemas.loan_terms import (
     LoanRateOverridesReplace,
     LoanRefinance,
 )
+from app.services.fx_rate_service import _resolve_rate
 from app.services.loan_schedule import (
     INDEX_TENOR_MONTHS,
     MAX_TERM_MONTHS,
@@ -609,6 +611,15 @@ async def refinance(
     if payoff != debt:
         verb = "exceeds the debt" if payoff > debt else "must settle the loan"
         raise ValueError(f"The payoff {verb}: {debt} owed on {data.date.isoformat()}")
+
+    # Stamping the transfer may fetch a missing FX rate, and that fetch commits
+    # the session. Resolve the rate first, while nothing is pending, so the
+    # writes below stay one transaction. Both legs are in the loan's currency,
+    # so this is the one pair the stamp will look up (`_resolve_rate` is the
+    # resolver `resolve_primary_stamp` uses; fx_rate_service has no public one).
+    user = await session.get(User, user_id)
+    if user is not None:
+        await _resolve_rate(session, old.currency, user.primary_currency, data.date)
 
     create = AccountCreate(
         name=data.name,
