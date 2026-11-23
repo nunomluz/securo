@@ -10,7 +10,7 @@ A loan schedule assumed one rate for the whole life of the loan. A mortgage runs
 
 ## Decision
 
-A loan's terms are a timeline. `loan_contract_periods` holds the periods (a start date, fixed or indexed, the rate or the index with its spread and reset interval) and `loan_rate_overrides` holds rates the person states for a date when the index has not been published. Both carry `workspace_id`. `reference_rates` holds published index values by month and has no `workspace_id`; it is reference data shared by every workspace (listed with its reason in `tests/test_workspace_boundary_schema.py`).
+A loan's terms are a timeline. `loan_contract_periods` holds the periods (a start date, fixed or indexed, the rate or the index with its spread and reset interval) and `loan_rate_overrides` holds the rate the person states the lender applied on a date; an override wins over a published index value for that date, and stands in for it when the index has not been published yet. Both carry `workspace_id`. `reference_rates` holds published index values by month and has no `workspace_id`; it is reference data shared by every workspace (listed with its reason in `tests/test_workspace_boundary_schema.py`).
 
 The schedule is rebuilt from the timeline whenever it is read, in `backend/app/services/loan_schedule.py`; nothing stores the resulting instalments. `backend/app/services/loan_terms_service.py` replaces a loan's whole set of periods, or of overrides, in one call and validates the set as a whole. A loan with no periods delegates to `build_schedule` with the account's own terms, so plain loans give the schedule they always gave.
 
