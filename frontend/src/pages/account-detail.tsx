@@ -40,6 +40,7 @@ import { useCreateTransaction } from '@/hooks/use-create-transaction'
 import { resolveDateFnsLocale } from '@/lib/date-fns-locale'
 import { formatCompactCurrency, formatCurrency } from '@/lib/format'
 import { LoanScheduleCard } from '@/components/loan-schedule-card'
+import { LoanTermsSection } from '@/components/loan-terms-section'
 import {
   AreaChart,
   Area,
@@ -1526,7 +1527,10 @@ export default function AccountDetailPage() {
       })()}
 
       {account.type === 'loan' && (
-        <LoanScheduleCard accountId={account.id} locale={locale} dateLocale={dateLocale} mask={mask} canWrite={canWrite} />
+        <>
+          <LoanScheduleCard accountId={account.id} locale={locale} dateLocale={dateLocale} mask={mask} canWrite={canWrite} />
+          <LoanTermsSection accountId={account.id} currency={account.currency} />
+        </>
       )}
 
       {/* Balance / Cycle spending chart */}

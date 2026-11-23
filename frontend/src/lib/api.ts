@@ -35,6 +35,9 @@ import type {
   LoanBalanceAdjustment,
   LoanBalanceUpdate,
   LoanSchedule,
+  LoanContractPeriod,
+  LoanRateOverride,
+  ReferenceRate,
   DescriptionSuggestion,
   Transaction,
   TransactionReimbursements,
@@ -696,6 +699,22 @@ export const accounts = {
   },
   loanSchedule: async (id: string): Promise<LoanSchedule> => {
     const { data } = await api.get(`/accounts/${id}/loan-schedule`)
+    return data
+  },
+  loanPeriods: async (id: string): Promise<LoanContractPeriod[]> => {
+    const { data } = await api.get(`/accounts/${id}/loan-periods`)
+    return data
+  },
+  replaceLoanPeriods: async (id: string, periods: LoanContractPeriod[]): Promise<LoanContractPeriod[]> => {
+    const { data } = await api.put(`/accounts/${id}/loan-periods`, { periods })
+    return data
+  },
+  loanRateOverrides: async (id: string): Promise<LoanRateOverride[]> => {
+    const { data } = await api.get(`/accounts/${id}/loan-rate-overrides`)
+    return data
+  },
+  replaceLoanRateOverrides: async (id: string, overrides: LoanRateOverride[]): Promise<LoanRateOverride[]> => {
+    const { data } = await api.put(`/accounts/${id}/loan-rate-overrides`, { overrides })
     return data
   },
   adjustLoanBalance: async (id: string, body: LoanBalanceUpdate): Promise<LoanBalanceAdjustment> => {
@@ -2544,6 +2563,13 @@ export interface SearchHit {
   icon: string | null
   color: string | null
   meta: Record<string, unknown>
+}
+
+export const referenceRates = {
+  list: async (indexCode: string): Promise<ReferenceRate[]> => {
+    const { data } = await api.get('/reference-rates', { params: { index_code: indexCode } })
+    return data
+  },
 }
 
 export const search = {
