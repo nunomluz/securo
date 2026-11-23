@@ -2497,7 +2497,14 @@ function MortgagePaymentEditor({
   }
   const save = useMutation({
     mutationFn: () => mortgagePaymentsApi.replace(transaction.id, loans
-      .filter(item => amounts[item.id])
+      // A part nothing was typed into (touching only its kind makes a draft)
+      // is no part: the loan gets an entry once an amount is typed.
+      .filter(item => {
+        const part = amounts[item.id]
+        if (!part) return false
+        return [part.principal, part.interest, part.kind === 'early_repayment' ? part.fee : '']
+          .some(value => (parseCents(value) ?? 0) > 0)
+      })
       .map(item => {
         const part = amounts[item.id]
         const base = {

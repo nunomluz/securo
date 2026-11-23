@@ -1760,7 +1760,7 @@ it('shows propertyName for a secured loan and loan_kind badge for an unsecured l
 })
 
 describe('early repayment in the mortgage breakdown', () => {
-  function renderBreakdown() {
+  function renderBreakdown(extraLoans: Account[] = []) {
     vi.spyOn(currencies, 'list').mockResolvedValue([])
     vi.spyOn(payees, 'list').mockResolvedValue([])
     vi.spyOn(groups, 'list').mockResolvedValue([])
@@ -1787,7 +1787,7 @@ describe('early repayment in the mortgage breakdown', () => {
         transaction={transferLegFixture('pair-1160', { source: 'sync', transfer_pair_id: null })}
         categories={[]}
         categoryGroups={[]}
-        accounts={[...accountFixtures, securedLoan]}
+        accounts={[...accountFixtures, securedLoan, ...extraLoans]}
         onSave={vi.fn()}
         loading={false}
         error={null}
@@ -1814,6 +1814,24 @@ describe('early repayment in the mortgage breakdown', () => {
       fee_amount: 20,
       early_effect: 'reduce_term',
     }]))
+  })
+
+  it('sends no part for a loan nothing was typed into, only its kind touched', async () => {
+    const second = {
+      id: 'loan-2', name: 'Second loan', type: 'loan', currency: 'USD', secured_asset_id: 'property-2',
+    } as Account
+    const { user, replace } = renderBreakdown([second])
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    const principals = await screen.findAllByLabelText(t('transactions.mortgagePrincipal'))
+    await user.type(principals[0], '250')
+    const kinds = screen.getAllByLabelText(t('transactions.mortgageKind'))
+    await user.selectOptions(kinds[1], 'early_repayment')
+    await user.click(screen.getByRole('button', { name: t('transactions.saveMortgageAllocation') }))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(replace.mock.calls[0][1]).toEqual([
+      { loan_account_id: 'loan-1', principal_amount: 250, interest_amount: 0 },
+    ])
   })
 
   it('a regular breakdown sends no fee', async () => {
