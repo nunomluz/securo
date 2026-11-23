@@ -5,6 +5,7 @@ from typing import Optional
 from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
@@ -46,6 +47,13 @@ class MortgagePaymentAllocation(Base):
             "(kind = 'early_repayment' AND early_effect IS NOT NULL)"
             " OR (kind <> 'early_repayment' AND early_effect IS NULL)",
             name="ck_mortgage_payment_early_effect",
+        ),
+        # The reports probe every row for an early repayment's principal; the
+        # few early repayments are all this index holds.
+        Index(
+            "ix_mortgage_payment_allocations_early_payment",
+            "payment_transaction_id",
+            postgresql_where=text("kind = 'early_repayment'"),
         ),
     )
 

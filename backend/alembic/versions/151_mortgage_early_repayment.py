@@ -48,9 +48,17 @@ def upgrade() -> None:
         "(kind = 'early_repayment' AND early_effect IS NOT NULL)"
         " OR (kind <> 'early_repayment' AND early_effect IS NULL)",
     )
+    # The per-row early-principal probe of the reports reads only these rows.
+    op.create_index(
+        "ix_mortgage_payment_allocations_early_payment",
+        TABLE,
+        ["payment_transaction_id"],
+        postgresql_where=sa.text("kind = 'early_repayment'"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_mortgage_payment_allocations_early_payment", table_name=TABLE)
     op.drop_constraint("ck_mortgage_payment_early_effect", TABLE, type_="check")
     op.drop_constraint("ck_mortgage_payment_early_effect_value", TABLE, type_="check")
     op.drop_constraint("ck_mortgage_payment_kind", TABLE, type_="check")
