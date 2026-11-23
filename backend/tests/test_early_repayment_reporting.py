@@ -439,3 +439,34 @@ async def test_deleting_the_payment_leaves_nothing(
     schedule = (await client.get(url, headers=auth_headers)).json()
     assert schedule["early_repayments"] == []
     assert len(schedule["installments"]) == 240
+
+
+@pytest.mark.asyncio
+async def test_an_amount_synced_below_the_principal_counts_nothing_not_less_than_nothing(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, _, _ = await _early_repayment(
+        client, auth_headers, session, test_user, test_workspace
+    )
+    # The bank later reports less than the 10 000 of principal stored on it.
+    payment.amount = Decimal("9000.00")
+    await session.commit()
+
+    assert await _june_expenses(client, auth_headers) == (0.0, 0.0)
+
+
+def test_pnl_fraction_never_goes_below_zero():
+    from types import SimpleNamespace
+
+    from app.services._query_filters import pnl_fraction
+
+    def row(amount, early):
+        return SimpleNamespace(amount=Decimal(amount), early_repayment_principal=early)
+
+    assert pnl_fraction(row("10050.00", Decimal("10000"))) == Decimal("50") / Decimal("10050")
+    assert pnl_fraction(row("9000.00", Decimal("10000"))) == Decimal("0")
+    assert pnl_fraction(row("9000.00", None)) == Decimal("1")

@@ -271,9 +271,12 @@ def pnl_share(expr):
     """
     early = early_repayment_principal()
     total = func.abs(Transaction.amount)
+    # A synced amount can later fall below the stored principal: the kept
+    # part never goes negative.
+    kept = case((total > early, total - early), else_=0)
     return case(
         (early == 0, expr),
-        else_=(expr * (total - early) * literal_column("1.0")) / func.nullif(total, 0),
+        else_=(expr * kept * literal_column("1.0")) / func.nullif(total, 0),
     )
 
 
@@ -285,7 +288,7 @@ def pnl_fraction(tx: Transaction) -> Decimal:
     total = abs(Decimal(str(tx.amount)))
     if not total:
         return Decimal("1")
-    return (total - Decimal(str(early))) / total
+    return max(total - Decimal(str(early)), Decimal("0")) / total
 
 
 # ---------------------------------------------------------------------------

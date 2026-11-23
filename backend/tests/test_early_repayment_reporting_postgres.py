@@ -13,6 +13,7 @@ from tests.test_early_repayment_reporting import (  # noqa: F401 -- rerun on Pos
     test_a_pending_early_repayment_forecasts_only_the_fee,
     test_a_plugin_query_report_counts_only_the_fee,
     test_a_regular_breakdown_still_counts_in_full,
+    test_an_amount_synced_below_the_principal_counts_nothing_not_less_than_nothing,
     test_budget_actual_counts_only_the_fee,
     test_dashboard_counts_only_the_fee,
     test_deleting_the_payment_leaves_nothing,
