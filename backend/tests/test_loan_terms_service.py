@@ -421,8 +421,16 @@ async def test_periods_and_overrides_round_trip_through_the_routes(client: Async
     assert [p["rate_type"] for p in listed.json()] == ["fixed"]
 
     assert (await client.get(f"{base}/loan-rate-overrides", headers=auth_headers)).json() == []
-    bad = await client.put(f"{base}/loan-periods", headers=auth_headers, json={"periods": []})
-    assert bad.status_code in (200, 422)
+    cleared = await client.put(f"{base}/loan-periods", headers=auth_headers, json={"periods": []})
+    assert cleared.status_code == 200 and cleared.json() == []
+    assert (await client.get(f"{base}/loan-periods", headers=auth_headers)).json() == []
+    bad = await client.put(
+        f"{base}/loan-periods",
+        headers=auth_headers,
+        json={"periods": [{"start_date": FIRST.isoformat(), "rate_type": "fixed"}]},
+    )
+    assert bad.status_code == 422
+    assert bad.json()["detail"] == f"The fixed period from {FIRST} needs fixed_rate and rate_period"
     missing = f"/api/accounts/{uuid.uuid4()}"
     assert (await client.get(f"{missing}/loan-periods", headers=auth_headers)).status_code == 404
     assert (await client.put(f"{missing}/loan-rate-overrides", headers=auth_headers, json={"overrides": []})).status_code == 404

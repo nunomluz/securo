@@ -66,6 +66,8 @@ _INVOICE_LINES = [{"description": "Consulting", "quantity": 2, "unit_price": "10
 # on purpose answer a domain rule instead (a draft can't be voided, a sole
 # owner can't leave): that answer is the contract, and the baseline pins it.
 BODY_OVERRIDES: dict[tuple[str, str], Callable[[dict], Any]] = {
+    ("PUT", "/api/accounts/{account_id}/loan-periods"): lambda w: {"periods": []},
+    ("PUT", "/api/accounts/{account_id}/loan-rate-overrides"): lambda w: {"overrides": []},
     # Layout items are library ids, which a generated string won't match.
     ("PUT", "/api/ui/layouts/{surface}"): lambda world: {"items": [{"id": "overview"}, {"id": "goals"}]},
     ("POST", "/api/budgets"): lambda w: {
@@ -126,7 +128,14 @@ PARAM_WORLD_KEYS_BY_OPERATION: dict[tuple[str, str], dict[str, str]] = {
 }
 PARAM_WORLD_KEYS_BY_OPERATION.update({
     (method, f"/api/accounts/{{account_id}}/{route}"): {"account_id": "loan_account_id"}
-    for method, route in (("GET", "loan-schedule"), ("POST", "loan-balance"))
+    for method, route in (
+        ("GET", "loan-schedule"),
+        ("POST", "loan-balance"),
+        ("GET", "loan-periods"),
+        ("PUT", "loan-periods"),
+        ("GET", "loan-rate-overrides"),
+        ("PUT", "loan-rate-overrides"),
+    )
 })
 
 @dataclass(frozen=True)
