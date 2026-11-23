@@ -88,12 +88,21 @@ if feature_flag("PLUGINS_ENABLED"):
         "schedule": 60 * 5,
     }
 
+if feature_flag("EURIBOR_SYNC_ENABLED"):
+    # Only scheduled when the switch is on (ADR 0067), so an instance without
+    # it makes no call to the ECB.
+    celery_app.conf.beat_schedule["sync-euribor-rates-daily"] = {
+        "task": "app.tasks.reference_rate_tasks.sync_euribor_rates",
+        "schedule": 60 * 60 * 24,
+    }
+
 celery_app.conf.include = [
     "app.tasks.sync_tasks",
     "app.tasks.recurring_tasks",
     "app.tasks.invoice_schedule_tasks",
     "app.tasks.asset_tasks",
     "app.tasks.fx_rate_tasks",
+    "app.tasks.reference_rate_tasks",
     "app.tasks.backup_tasks",
     "app.tasks.notification_tasks",
     "app.tasks.plugin_tasks",

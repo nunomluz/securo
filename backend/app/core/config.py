@@ -397,6 +397,11 @@ class Settings(BaseSettings):
     # external hosts; portfolio returns keep working without them.
     performance_benchmarks_enabled: bool = True
 
+    # Euribor values for variable-rate loans, from the ECB Data Portal (public,
+    # no key). Off by default: while off nothing is fetched and no job is
+    # scheduled (ADR 0067); rates can still be typed in as overrides.
+    euribor_sync_enabled: bool = False
+
     # Data plugins (categories and rules) from the plugin catalog. Gated by
     # PLUGINS_ENABLED, off by default: while off nothing is fetched and no
     # plugin can be installed. The built-in rule packs don't depend on it.
