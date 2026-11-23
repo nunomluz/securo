@@ -50,6 +50,8 @@ from app.models.invoice import (
 )
 from app.models.invoice_attachment import InvoiceAttachment
 from app.models.invoice_schedule import InvoiceSchedule, InvoiceScheduleTerm
+from app.models.loan_contract_period import LoanContractPeriod
+from app.models.loan_rate_override import LoanRateOverride
 from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.payee import Payee, PayeeMapping, PayeeTaxId
@@ -169,6 +171,8 @@ RESTORE_ORDER: list[str] = [
     "asset_transactions",
     "transactions",
     "transaction_category_lines",
+    "loan_contract_periods",
+    "loan_rate_overrides",
     "mortgage_payment_allocations",
     "reimbursement_allocations",
     "transaction_splits",
@@ -222,6 +226,8 @@ MODEL_SPECS: dict[str, EntitySpec] = {
     "transaction_category_lines": EntitySpec(
         "transaction_category_lines", TransactionCategoryLine
     ),
+    "loan_contract_periods": EntitySpec("loan_contract_periods", LoanContractPeriod),
+    "loan_rate_overrides": EntitySpec("loan_rate_overrides", LoanRateOverride),
     "mortgage_payment_allocations": EntitySpec(
         "mortgage_payment_allocations", MortgagePaymentAllocation
     ),
@@ -328,6 +334,8 @@ DATA_NAMES = [
     "asset_transactions",
     "transactions",
     "transaction_category_lines",
+    "loan_contract_periods",
+    "loan_rate_overrides",
     "mortgage_payment_allocations",
     "reimbursement_allocations",
     "transaction_splits",
@@ -1669,6 +1677,8 @@ async def _clear_workspace_entities(
         "group_settlements",
         "transaction_splits",
         "reimbursement_allocations",
+        "loan_contract_periods",
+        "loan_rate_overrides",
         "mortgage_payment_allocations",
         "transaction_category_lines",
         "transactions",

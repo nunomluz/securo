@@ -51,7 +51,10 @@ from app.models.invoice import (
 )
 from app.models.invoice_attachment import InvoiceAttachment
 from app.models.invoice_schedule import InvoiceSchedule, InvoiceScheduleTerm
+from app.models.loan_contract_period import LoanContractPeriod
+from app.models.loan_rate_override import LoanRateOverride
 from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
+from app.models.reference_rate import ReferenceRate
 from app.models.product import Product, ProductPrice
 from app.models.reconciliation import (
     ReconciliationEvent,
@@ -127,7 +130,10 @@ __all__ = [
     "InvoiceInstallment",
     "InvoiceSchedule",
     "InvoiceScheduleTerm",
+    "LoanContractPeriod",
+    "LoanRateOverride",
     "MortgagePaymentAllocation",
+    "ReferenceRate",
     "Product",
     "ProductPrice",
     "ReconciliationEvent",
