@@ -9,12 +9,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
-# Defined with the schedule engine, which must not import the models;
-# re-exported here for code that reads them next to the table.
-from app.services.loan_schedule import INDEX_CODES, INDEX_TENOR_MONTHS, RATE_TYPES
-
-__all__ = ["INDEX_CODES", "INDEX_TENOR_MONTHS", "RATE_TYPES", "LoanContractPeriod"]
-
 
 class LoanContractPeriod(Base):
     """One stretch of a loan's contract: a fixed rate or an index plus spread."""

@@ -10,16 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
-from app.models.loan_contract_period import (
-    INDEX_CODES,
-    INDEX_TENOR_MONTHS,
-    RATE_TYPES,
-    LoanContractPeriod,
-)
+from app.models.loan_contract_period import LoanContractPeriod
 from app.models.loan_rate_override import LoanRateOverride
 from app.models.reference_rate import ReferenceRate
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.services.loan_schedule import INDEX_CODES, INDEX_TENOR_MONTHS, RATE_TYPES
 
 pytestmark = pytest.mark.asyncio
 
