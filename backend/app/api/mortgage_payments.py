@@ -1,5 +1,6 @@
 import uuid
 from decimal import Decimal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
@@ -29,6 +30,9 @@ class AllocationInput(BaseModel):
     loan_account_id: uuid.UUID
     principal_amount: Decimal = Field(ge=0, decimal_places=2)
     interest_amount: Decimal = Field(ge=0, decimal_places=2)
+    kind: Literal["regular", "early_repayment"] = "regular"
+    fee_amount: Decimal = Field(default=Decimal("0"), ge=0, decimal_places=2)
+    early_effect: Optional[Literal["reduce_payment", "reduce_term"]] = None
 
 
 class AllocationReplace(BaseModel):
@@ -47,13 +51,16 @@ def _percentage(part: Decimal, total: Decimal) -> float:
 
 
 def _allocation_read(row: MortgagePaymentAllocation, loan: Account) -> dict:
-    total = row.principal_amount + row.interest_amount
+    total = row.principal_amount + row.interest_amount + row.fee_amount
     bank_managed = loan.connection_id is not None
     return {
         "loan_account_id": row.loan_account_id,
         "loan_name": loan.display_name or loan.name,
         "principal_amount": float(row.principal_amount),
         "interest_amount": float(row.interest_amount),
+        "kind": row.kind,
+        "fee_amount": float(row.fee_amount),
+        "early_effect": row.early_effect,
         "payment_amount": float(total),
         "principal_percentage": _percentage(row.principal_amount, total),
         "interest_percentage": _percentage(row.interest_amount, total),
@@ -182,12 +189,19 @@ async def _validate_payment_and_allocations(
         raise HTTPException(
             400, "Undo the split across categories before adding a mortgage breakdown"
         )
+    for row in data.allocations:
+        if row.fee_amount > 0 and row.kind != "early_repayment":
+            raise HTTPException(400, "Only an early repayment can carry a fee")
+        if row.kind == "early_repayment" and row.early_effect is None:
+            raise HTTPException(400, "An early repayment needs to reduce the payment or the term")
+        if row.kind != "early_repayment" and row.early_effect is not None:
+            raise HTTPException(400, "Only an early repayment can have an effect on the loan")
     total = sum(
-        (row.principal_amount + row.interest_amount for row in data.allocations),
+        (row.principal_amount + row.interest_amount + row.fee_amount for row in data.allocations),
         Decimal("0.00"),
     )
     if total != payment.amount:
-        raise HTTPException(400, "Principal and interest must add up to the payment amount")
+        raise HTTPException(400, "Principal, interest and fee must add up to the payment amount")
 
     ids = [row.loan_account_id for row in data.allocations]
     result = await session.execute(
@@ -268,6 +282,9 @@ async def replace_mortgage_payment_allocations(
             loan_account_id=loan.id,
             principal_amount=item.principal_amount,
             interest_amount=item.interest_amount,
+            kind=item.kind,
+            fee_amount=item.fee_amount,
+            early_effect=item.early_effect,
             loan_transaction_id=loan_tx_id,
         )
         session.add(allocation)
