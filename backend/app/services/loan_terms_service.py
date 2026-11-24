@@ -424,7 +424,8 @@ def _first_index_months(
             continue
         # Every reset the period reads is on or after this one.
         first = first_reset(period, first_payment_date, every)
-        month = add_months(first.replace(day=1), -period.lookback_months)
+        lookback = 0 if period.index_method == "fixing" else period.lookback_months
+        month = add_months(first.replace(day=1), -lookback)
         earliest[code] = min(month, earliest.get(code, month))
     return earliest
 
