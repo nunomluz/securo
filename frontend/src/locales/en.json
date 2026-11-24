@@ -1319,6 +1319,18 @@
     "loanRetypeHint": "Only an account without transactions can switch to or from Loan.",
     "loanRetypeBlocked": "This account has transactions, so it can't switch to or from Loan. Create a new loan account instead.",
     "loanTerms": "Contract terms (optional)",
+    "loanRateType": "Rate type",
+    "loanRateTypes": {
+      "fixed": "Fixed rate",
+      "euribor": "Euribor + spread",
+      "mixed": "Fixed, then Euribor"
+    },
+    "loanVariableFrom": "Variable from",
+    "loanEuriborTenor": "Euribor tenor",
+    "loanRateHintEuribor": "Set a first payment date and a spread to save a Euribor loan.",
+    "loanRateHintMixed": "Set the fixed rate, the first payment date, a variable-from date after it, and a spread to save this loan.",
+    "loanRateManaged": "This loan's rate history is managed in Rate terms on the loan page.",
+    "loanRatePeriodsFailed": "The loan was saved, but its rate terms were not. You can set them under \"Rate terms\" on the loan page.",
     "loanKind": "Loan type",
     "loanKindNone": "Not set",
     "loanKinds": {

@@ -1325,6 +1325,18 @@
     "loanRetypeHint": "Solo una cuenta sin transacciones puede cambiar a Préstamo o desde Préstamo.",
     "loanRetypeBlocked": "Esta cuenta tiene transacciones, así que no puede cambiar a Préstamo o desde Préstamo. Crea una nueva cuenta de préstamo.",
     "loanTerms": "Datos del contrato (opcional)",
+    "loanRateType": "Tipo de tasa",
+    "loanRateTypes": {
+      "fixed": "Tasa fija",
+      "euribor": "Euribor + diferencial",
+      "mixed": "Fija, luego Euribor"
+    },
+    "loanVariableFrom": "Variable desde",
+    "loanEuriborTenor": "Plazo del Euribor",
+    "loanRateHintEuribor": "Indica la fecha del primer pago y un diferencial para guardar un préstamo referenciado al Euribor.",
+    "loanRateHintMixed": "Indica la tasa fija, la fecha del primer pago, una fecha de inicio de la tasa variable posterior y un diferencial para guardar este préstamo.",
+    "loanRateManaged": "El historial de tasas de este préstamo se gestiona en «Condiciones de la tasa» en la página del préstamo.",
+    "loanRatePeriodsFailed": "El préstamo se guardó, pero sus condiciones de tasa no. Puedes definirlas en «Condiciones de la tasa» en la página del préstamo.",
     "loanKind": "Tipo de préstamo",
     "loanKindNone": "Sin indicar",
     "loanKinds": {

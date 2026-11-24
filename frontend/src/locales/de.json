@@ -1320,6 +1320,18 @@
     "loanRetypeHint": "Nur ein Konto ohne Buchungen kann zu Kredit oder von Kredit wechseln.",
     "loanRetypeBlocked": "Dieses Konto hat Buchungen und kann daher nicht zu Kredit oder von Kredit wechseln. Lege stattdessen ein neues Kreditkonto an.",
     "loanTerms": "Vertragsdaten (optional)",
+    "loanRateType": "Zinsart",
+    "loanRateTypes": {
+      "fixed": "Festzins",
+      "euribor": "Euribor + Aufschlag",
+      "mixed": "Fest, dann Euribor"
+    },
+    "loanVariableFrom": "Variabel ab",
+    "loanEuriborTenor": "Euribor-Laufzeit",
+    "loanRateHintEuribor": "Für ein Euribor-Darlehen werden das Datum der ersten Zahlung und ein Aufschlag benötigt.",
+    "loanRateHintMixed": "Zum Speichern werden der Festzins, das Datum der ersten Zahlung, ein späteres Datum für den Beginn des variablen Zinses und ein Aufschlag benötigt.",
+    "loanRateManaged": "Der Zinsverlauf dieses Darlehens wird unter „Zinskonditionen“ auf der Darlehensseite verwaltet.",
+    "loanRatePeriodsFailed": "Das Darlehen wurde gespeichert, die Zinskonditionen jedoch nicht. Du kannst sie auf der Darlehensseite unter „Zinskonditionen“ festlegen.",
     "loanKind": "Kreditart",
     "loanKindNone": "Nicht angegeben",
     "loanKinds": {

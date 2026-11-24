@@ -1319,6 +1319,18 @@
     "loanRetypeHint": "仅无交易记录的账户可切换为贷款或从贷款切换为其他类型。",
     "loanRetypeBlocked": "此账户已有交易记录，无法与贷款类型互相切换。请改为新建贷款账户。",
     "loanTerms": "合同条款（可选）",
+    "loanRateType": "利率类型",
+    "loanRateTypes": {
+      "fixed": "固定利率",
+      "euribor": "Euribor + 利差",
+      "mixed": "先固定，后 Euribor"
+    },
+    "loanVariableFrom": "浮动起始日",
+    "loanEuriborTenor": "Euribor 期限",
+    "loanRateHintEuribor": "填写首次还款日和利差后即可保存 Euribor 贷款。",
+    "loanRateHintMixed": "填写固定利率、首次还款日、晚于首次还款日的浮动起始日以及利差后即可保存此贷款。",
+    "loanRateManaged": "此贷款的利率历史在贷款页面的“利率条款”中管理。",
+    "loanRatePeriodsFailed": "贷款已保存，但其利率条款未保存。可在贷款页面的“利率条款”中设置。",
     "loanKind": "贷款类型",
     "loanKindNone": "未设置",
     "loanKinds": {

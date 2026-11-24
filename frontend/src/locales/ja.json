@@ -1319,6 +1319,18 @@
     "loanRetypeHint": "取引のない口座だけがローンとの間で種類を変更できます。",
     "loanRetypeBlocked": "この口座には取引があるため、ローンとの間で種類を変更できません。新しいローン口座を作成してください。",
     "loanTerms": "契約条件（任意）",
+    "loanRateType": "金利タイプ",
+    "loanRateTypes": {
+      "fixed": "固定金利",
+      "euribor": "Euribor＋スプレッド",
+      "mixed": "固定のち Euribor"
+    },
+    "loanVariableFrom": "変動開始日",
+    "loanEuriborTenor": "Euribor の期間",
+    "loanRateHintEuribor": "Euribor 連動ローンを保存するには、初回返済日とスプレッドを入力してください。",
+    "loanRateHintMixed": "このローンを保存するには、固定金利、初回返済日、それより後の変動金利の開始日、スプレッドを入力してください。",
+    "loanRateManaged": "このローンの金利履歴は、ローンのページの「金利条件」で管理します。",
+    "loanRatePeriodsFailed": "ローンは保存されましたが、金利条件は保存されませんでした。ローンのページの「金利条件」で設定できます。",
     "loanKind": "ローンの種類",
     "loanKindNone": "未設定",
     "loanKinds": {

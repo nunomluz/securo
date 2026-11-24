@@ -1377,6 +1377,18 @@
     "loanRetypeHint": "Iba účet bez transakcií môže prejsť na typ Úver alebo z neho.",
     "loanRetypeBlocked": "Tento účet má transakcie, preto nemôže prejsť na typ Úver ani z neho. Vytvorte namiesto toho nový úverový účet.",
     "loanTerms": "Zmluvné podmienky (nepovinné)",
+    "loanRateType": "Typ sadzby",
+    "loanRateTypes": {
+      "fixed": "Pevná sadzba",
+      "euribor": "Euribor + prirážka",
+      "mixed": "Pevná, potom Euribor"
+    },
+    "loanVariableFrom": "Pohyblivá od",
+    "loanEuriborTenor": "Splatnosť Euriboru",
+    "loanRateHintEuribor": "Na uloženie úveru viazaného na Euribor zadajte dátum prvej splátky a prirážku.",
+    "loanRateHintMixed": "Na uloženie tohto úveru zadajte pevnú sadzbu, dátum prvej splátky, neskorší dátum začiatku pohyblivej sadzby a prirážku.",
+    "loanRateManaged": "História sadzieb tohto úveru sa spravuje v sekcii „Podmienky sadzby“ na stránke úveru.",
+    "loanRatePeriodsFailed": "Úver bol uložený, ale jeho podmienky sadzby nie. Môžete ich nastaviť v sekcii „Podmienky sadzby“ na stránke úveru.",
     "loanKind": "Typ úveru",
     "loanKindNone": "Neuvedené",
     "loanKinds": {

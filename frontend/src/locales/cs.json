@@ -1399,6 +1399,18 @@
     "loanRetypeHint": "Pouze účet bez transakcí může přejít na typ Úvěr nebo z něj.",
     "loanRetypeBlocked": "Tento účet má transakce, takže nemůže přejít na typ Úvěr ani z něj. Vytvořte místo toho nový úvěrový účet.",
     "loanTerms": "Smluvní podmínky (nepovinné)",
+    "loanRateType": "Typ sazby",
+    "loanRateTypes": {
+      "fixed": "Pevná sazba",
+      "euribor": "Euribor + přirážka",
+      "mixed": "Pevná, poté Euribor"
+    },
+    "loanVariableFrom": "Pohyblivá od",
+    "loanEuriborTenor": "Splatnost Euriboru",
+    "loanRateHintEuribor": "Pro uložení úvěru vázaného na Euribor zadejte datum první splátky a přirážku.",
+    "loanRateHintMixed": "Pro uložení tohoto úvěru zadejte pevnou sazbu, datum první splátky, pozdější datum začátku pohyblivé sazby a přirážku.",
+    "loanRateManaged": "Historie sazeb tohoto úvěru se spravuje v sekci „Podmínky sazby“ na stránce úvěru.",
+    "loanRatePeriodsFailed": "Úvěr byl uložen, ale jeho podmínky sazby ne. Můžete je nastavit v sekci „Podmínky sazby“ na stránce úvěru.",
     "loanKind": "Typ úvěru",
     "loanKindNone": "Neuvedeno",
     "loanKinds": {

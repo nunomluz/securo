@@ -1325,6 +1325,18 @@
     "loanRetypeHint": "Seul un compte sans transactions peut passer au type Prêt ou le quitter.",
     "loanRetypeBlocked": "Ce compte a des transactions : il ne peut ni passer au type Prêt ni le quitter. Créez plutôt un nouveau compte de prêt.",
     "loanTerms": "Conditions du contrat (facultatif)",
+    "loanRateType": "Type de taux",
+    "loanRateTypes": {
+      "fixed": "Taux fixe",
+      "euribor": "Euribor + marge",
+      "mixed": "Fixe, puis Euribor"
+    },
+    "loanVariableFrom": "Variable à partir du",
+    "loanEuriborTenor": "Durée de l'Euribor",
+    "loanRateHintEuribor": "Indiquez la date de la première échéance et une marge pour enregistrer un prêt indexé sur l'Euribor.",
+    "loanRateHintMixed": "Indiquez le taux fixe, la date de la première échéance, une date de début du taux variable postérieure et une marge pour enregistrer ce prêt.",
+    "loanRateManaged": "L'historique de taux de ce prêt se gère dans « Conditions de taux » sur la page du prêt.",
+    "loanRatePeriodsFailed": "Le prêt a été enregistré, mais pas ses conditions de taux. Vous pouvez les définir dans « Conditions de taux » sur la page du prêt.",
     "loanKind": "Type de prêt",
     "loanKindNone": "Non renseigné",
     "loanKinds": {

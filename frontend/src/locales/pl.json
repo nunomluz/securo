@@ -1365,6 +1365,18 @@
     "loanRetypeHint": "Tylko konto bez transakcji może zmienić typ na Kredyt lub z Kredytu.",
     "loanRetypeBlocked": "To konto ma transakcje, więc nie może zmienić typu na Kredyt ani z Kredytu. Utwórz zamiast tego nowe konto kredytowe.",
     "loanTerms": "Warunki umowy (opcjonalnie)",
+    "loanRateType": "Rodzaj oprocentowania",
+    "loanRateTypes": {
+      "fixed": "Stałe oprocentowanie",
+      "euribor": "Euribor + marża",
+      "mixed": "Stałe, potem Euribor"
+    },
+    "loanVariableFrom": "Zmienne od",
+    "loanEuriborTenor": "Okres Euribor",
+    "loanRateHintEuribor": "Aby zapisać kredyt oparty na Euribor, podaj datę pierwszej raty i marżę.",
+    "loanRateHintMixed": "Aby zapisać ten kredyt, podaj stałe oprocentowanie, datę pierwszej raty, późniejszą datę początku oprocentowania zmiennego i marżę.",
+    "loanRateManaged": "Historią oprocentowania tego kredytu zarządza się w sekcji „Warunki oprocentowania” na stronie kredytu.",
+    "loanRatePeriodsFailed": "Kredyt został zapisany, ale jego warunki oprocentowania nie. Możesz je ustawić w sekcji „Warunki oprocentowania” na stronie kredytu.",
     "loanKind": "Rodzaj kredytu",
     "loanKindNone": "Nie podano",
     "loanKinds": {

@@ -1320,6 +1320,18 @@
     "loanRetypeHint": "Alleen een rekening zonder transacties kan naar of van Lening wisselen.",
     "loanRetypeBlocked": "Deze rekening heeft transacties en kan daarom niet naar of van Lening wisselen. Maak in plaats daarvan een nieuwe leningrekening aan.",
     "loanTerms": "Contractgegevens (optioneel)",
+    "loanRateType": "Rentetype",
+    "loanRateTypes": {
+      "fixed": "Vaste rente",
+      "euribor": "Euribor + opslag",
+      "mixed": "Vast, daarna Euribor"
+    },
+    "loanVariableFrom": "Variabel vanaf",
+    "loanEuriborTenor": "Euribor-looptijd",
+    "loanRateHintEuribor": "Vul de datum van de eerste betaling en een opslag in om een Euribor-lening op te slaan.",
+    "loanRateHintMixed": "Vul de vaste rente, de datum van de eerste betaling, een latere startdatum van de variabele rente en een opslag in om deze lening op te slaan.",
+    "loanRateManaged": "De renteloop van deze lening beheer je onder \"Rentevoorwaarden\" op de leningpagina.",
+    "loanRatePeriodsFailed": "De lening is opgeslagen, maar de rentevoorwaarden niet. Je kunt ze instellen onder \"Rentevoorwaarden\" op de leningpagina.",
     "loanKind": "Soort lening",
     "loanKindNone": "Niet ingevuld",
     "loanKinds": {

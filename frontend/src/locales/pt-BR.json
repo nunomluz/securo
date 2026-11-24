@@ -1325,6 +1325,18 @@
     "loanRetypeHint": "Só uma conta sem transações pode mudar de ou para Empréstimo.",
     "loanRetypeBlocked": "Esta conta tem transações, então não pode mudar de ou para Empréstimo. Crie uma nova conta de empréstimo.",
     "loanTerms": "Dados do contrato (opcional)",
+    "loanRateType": "Tipo de taxa",
+    "loanRateTypes": {
+      "fixed": "Taxa fixa",
+      "euribor": "Euribor + spread",
+      "mixed": "Fixa, depois Euribor"
+    },
+    "loanVariableFrom": "Variável a partir de",
+    "loanEuriborTenor": "Prazo da Euribor",
+    "loanRateHintEuribor": "Informe a data da primeira parcela e um spread para salvar um financiamento indexado à Euribor.",
+    "loanRateHintMixed": "Informe a taxa fixa, a data da primeira parcela, uma data de início da taxa variável posterior a ela e um spread para salvar este financiamento.",
+    "loanRateManaged": "O histórico de taxas deste financiamento é gerenciado em \"Condições da taxa\" na página do financiamento.",
+    "loanRatePeriodsFailed": "O financiamento foi salvo, mas as condições da taxa não. Você pode defini-las em \"Condições da taxa\" na página do financiamento.",
     "loanKind": "Tipo de empréstimo",
     "loanKindNone": "Não informado",
     "loanKinds": {

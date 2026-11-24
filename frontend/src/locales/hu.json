@@ -1325,6 +1325,18 @@
     "loanRetypeHint": "Csak tranzakciók nélküli számla váltható Hitel típusra vagy arról.",
     "loanRetypeBlocked": "Ennek a számlának vannak tranzakciói, ezért nem váltható Hitel típusra vagy arról. Hozz létre helyette egy új hitelszámlát.",
     "loanTerms": "Szerződési adatok (nem kötelező)",
+    "loanRateType": "Kamat típusa",
+    "loanRateTypes": {
+      "fixed": "Fix kamat",
+      "euribor": "Euribor + felár",
+      "mixed": "Fix, majd Euribor"
+    },
+    "loanVariableFrom": "Változó ettől",
+    "loanEuriborTenor": "Euribor futamidő",
+    "loanRateHintEuribor": "Euribor-alapú hitel mentéséhez add meg az első törlesztés dátumát és a felárat.",
+    "loanRateHintMixed": "A hitel mentéséhez add meg a fix kamatot, az első törlesztés dátumát, ennél későbbi változó kamat kezdetét és a felárat.",
+    "loanRateManaged": "A hitel kamatának előzményeit a hitel oldalán a(z) „Kamatfeltételek” szakaszban kezelheted.",
+    "loanRatePeriodsFailed": "A hitel elmentve, de a kamatfeltételek nem. A hitel oldalán a(z) „Kamatfeltételek” szakaszban megadhatod őket.",
     "loanKind": "Hitel típusa",
     "loanKindNone": "Nincs megadva",
     "loanKinds": {
