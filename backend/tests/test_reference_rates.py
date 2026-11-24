@@ -149,3 +149,94 @@ def test_the_beat_has_no_euribor_job_by_default(monkeypatch):
     entry = optional_beat_entries()["sync-euribor-rates-daily"]
     assert entry["task"] == "app.tasks.reference_rate_tasks.sync_euribor_rates"
     assert entry["schedule"] == 60 * 60 * 24
+
+
+# --- a loan that gets a Euribor period asks for the rates straight away ---
+
+_LOAN = {
+    "name": "Mortgage",
+    "type": "loan",
+    "balance": 10000,
+    "currency": "EUR",
+    "loan_kind": "mortgage",
+    "loan_original_amount": 10000,
+    "loan_interest_rate": 1,
+    "loan_rate_period": "monthly",
+    "loan_term_months": 12,
+    "loan_amortization": "price",
+    "loan_first_payment_date": "2025-01-15",
+}
+
+
+def _indexed_input(code="EURIBOR_6M"):
+    return {"start_date": "2025-01-15", "rate_type": "indexed", "index_code": code, "spread": 1, "reset_months": 6}
+
+
+@pytest.fixture
+def queued(monkeypatch):
+    from app.api import accounts as accounts_api
+    from app.tasks import reference_rate_tasks
+
+    class Calls(list):
+        set_switch = None
+
+    calls = Calls()
+    monkeypatch.setattr(reference_rate_tasks.sync_euribor_rates, "delay", lambda *a, **k: calls.append(a))
+
+    def set_switch(on: bool):
+        monkeypatch.setattr(
+            accounts_api, "get_settings", lambda: type("S", (), {"euribor_sync_enabled": on})()
+        )
+
+    set_switch(True)
+    calls.set_switch = set_switch
+    return calls
+
+
+async def _new_loan(client, headers):
+    response = await client.post("/api/accounts", headers=headers, json=_LOAN)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _put_periods(client, headers, loan, periods):
+    return await client.put(
+        f"/api/accounts/{loan['id']}/loan-periods", headers=headers, json={"periods": periods}
+    )
+
+
+async def test_saving_a_euribor_period_queues_one_sync(client, auth_headers, queued):
+    loan = await _new_loan(client, auth_headers)
+    response = await _put_periods(client, auth_headers, loan, [_indexed_input()])
+    assert response.status_code == 200, response.text
+    assert queued == [()]
+
+
+async def test_no_sync_is_queued_with_the_switch_off(client, auth_headers, queued):
+    queued.set_switch(False)
+    loan = await _new_loan(client, auth_headers)
+    assert (await _put_periods(client, auth_headers, loan, [_indexed_input()])).status_code == 200
+    assert queued == []
+
+
+async def test_custom_and_fixed_periods_queue_nothing(client, auth_headers, queued):
+    loan = await _new_loan(client, auth_headers)
+    custom = _indexed_input("CUSTOM")
+    fixed = {"start_date": "2025-06-15", "rate_type": "fixed", "fixed_rate": 3, "rate_period": "yearly_nominal"}
+    response = await _put_periods(client, auth_headers, loan, [custom, fixed])
+    assert response.status_code == 200, response.text
+    assert queued == []
+
+
+async def test_a_failing_queue_does_not_fail_the_request(client, auth_headers, monkeypatch):
+    from app.api import accounts as accounts_api
+    from app.tasks import reference_rate_tasks
+
+    def boom(*a, **k):
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(reference_rate_tasks.sync_euribor_rates, "delay", boom)
+    monkeypatch.setattr(accounts_api, "get_settings", lambda: type("S", (), {"euribor_sync_enabled": True})())
+    loan = await _new_loan(client, auth_headers)
+    response = await _put_periods(client, auth_headers, loan, [_indexed_input()])
+    assert response.status_code == 200, response.text
