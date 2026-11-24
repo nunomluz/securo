@@ -950,6 +950,7 @@
     "mortgageSaveError": "Не вдалося зберегти розподіл. Перевірте, чи сума частин дорівнює платежу.",
     "mortgageSavedSummary": "Збережені суми: {{currency}} {{principal}} основної суми ({{principalPercentage}}%) і {{currency}} {{interest}} відсотків ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Цей платіж передує записаному залишку за кредитом. Розподіл збережено, але борг повторно не зменшується.",
+    "mortgageScheduleFill": "Заповнено за платежем від {{date}} з графіка (відсотки: {{interest}}). Звірте з випискою з банку.",
     "mortgageBankManagedNote": "Залишок за цим кредитом повідомляє ваш банк, тому розподіл збережено без повторного проведення основної суми.",
     "section": "Фінанси",
     "monthPrevious": "Попередній місяць",

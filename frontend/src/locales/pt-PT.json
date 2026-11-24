@@ -942,6 +942,7 @@
     "mortgageSaveError": "Não foi possível salvar. Confira se as parcelas somam o valor do pagamento.",
     "mortgageSavedSummary": "Total salvo: {{currency}} {{principal}} de amortização ({{principalPercentage}}%) e {{currency}} {{interest}} de juros ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Este pagamento é anterior ao saldo registrado do empréstimo. A divisão foi salva sem reduzir a dívida novamente.",
+    "mortgageScheduleFill": "Preenchido com a prestação de {{date}} do plano de pagamentos ({{interest}} de juros). Confirme com o extrato do seu banco.",
     "mortgageBankManagedNote": "O banco comunica o saldo deste empréstimo, por isso a amortização não é registada novamente.",
     "section": "Financeiro",
     "monthPrevious": "Mês anterior",

@@ -940,6 +940,7 @@
     "mortgageSaveError": "Opslaan mislukt. Controleer of de bedragen samen gelijk zijn aan de betaling.",
     "mortgageSavedSummary": "Opgeslagen: {{currency}} {{principal}} aflossing ({{principalPercentage}}%) en {{currency}} {{interest}} rente ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Deze betaling is ouder dan de ingevoerde leningstand. De verdeling is opgeslagen, zonder de schuld opnieuw te verlagen.",
+    "mortgageScheduleFill": "Ingevuld vanuit de termijn van {{date}} uit het aflossingsschema ({{interest}} rente). Controleer het met je bankafschrift.",
     "mortgageBankManagedNote": "Je bank levert het saldo van deze lening, dus de verdeling is opgeslagen zonder de aflossing nogmaals te boeken.",
     "section": "Financieel",
     "monthPrevious": "Vorige maand",

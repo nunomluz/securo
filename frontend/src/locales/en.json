@@ -940,6 +940,7 @@
     "mortgageSaveError": "Could not save loan breakdown. Check that the parts add up to the payment.",
     "mortgageSavedSummary": "Saved totals: {{currency}} {{principal}} principal ({{principalPercentage}}%) and {{currency}} {{interest}} interest ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "This payment predates the recorded loan balance. Its split is saved, but the debt is not reduced again.",
+    "mortgageScheduleFill": "Filled in from the schedule's instalment of {{date}} ({{interest}} interest). Check it against your bank statement.",
     "mortgageBankManagedNote": "Your bank reports this loan's balance, so the split is saved without posting the principal again.",
     "section": "Financial",
     "monthPrevious": "Previous month",

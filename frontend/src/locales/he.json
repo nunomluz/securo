@@ -953,6 +953,7 @@
     "mortgageSaveError": "לא ניתן לשמור את פירוק ההלוואה. ודאו שהחלקים מסתכמים בתשלום.",
     "mortgageSavedSummary": "סכומים שנשמרו: {{currency}} {{principal}} קרן ({{principalPercentage}}%) ו-{{currency}} {{interest}} ריבית ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "תשלום זה קודם ליתרת ההלוואה שנרשמה. החלוקה נשמרת, אך החוב לא מופחת שוב.",
+    "mortgageScheduleFill": "מולא לפי התשלום מלוח הסילוקין מתאריך {{date}} (ריבית: {{interest}}). בדקו אותו מול דף החשבון שלכם.",
     "mortgageBankManagedNote": "הבנק מדווח את יתרת ההלוואה, ולכן החלוקה נשמרת בלי לרשום את הקרן שוב.",
     "section": "פיננסי",
     "monthPrevious": "החודש הקודם",

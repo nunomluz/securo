@@ -941,6 +941,7 @@
     "mortgageSaveError": "A bontást nem sikerült menteni. Ellenőrizze, hogy a részek összege megegyezik a törlesztéssel.",
     "mortgageSavedSummary": "Mentett összegek: {{currency}} {{principal}} tőke ({{principalPercentage}}%) és {{currency}} {{interest}} kamat ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Ez a törlesztés korábbi, mint a rögzített hitelegyenleg. A megosztás mentésre kerül, de a tartozás nem csökken újra.",
+    "mortgageScheduleFill": "A törlesztési ütemterv {{date}} napi részletéből kitöltve ({{interest}} kamat). Ellenőrizze a bankszámlakivonata alapján.",
     "mortgageBankManagedNote": "Ennek a hitelnek az egyenlegét a bankja jelenti, ezért a megosztás mentése a tőke ismételt könyvelése nélkül történik.",
     "section": "Pénzügyek",
     "monthPrevious": "Előző hónap",

@@ -943,6 +943,7 @@
     "mortgageSaveError": "No se pudo guardar el desglose. Comprueba que las partes sumen el importe del pago.",
     "mortgageSavedSummary": "Totales guardados: {{currency}} {{principal}} de capital ({{principalPercentage}}%) y {{currency}} {{interest}} de intereses ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Este pago es anterior al saldo registrado del préstamo. Su división se guarda, pero la deuda no se reduce de nuevo.",
+    "mortgageScheduleFill": "Rellenado con la cuota del calendario del {{date}} ({{interest}} de intereses). Compruébalo con tu extracto bancario.",
     "mortgageBankManagedNote": "Tu banco informa del saldo de este préstamo, así que la división se guarda sin registrar de nuevo la amortización.",
     "section": "Financiero",
     "monthPrevious": "Mes anterior",

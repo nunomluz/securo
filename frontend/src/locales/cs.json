@@ -971,6 +971,7 @@
     "mortgageSaveError": "Rozpis úvěru se nepodařilo uložit. Zkontrolujte, zda se části rovnají splátce.",
     "mortgageSavedSummary": "Uložené součty: {{currency}} {{principal}} jistina ({{principalPercentage}}%) a {{currency}} {{interest}} úrok ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Tato splátka předchází zaznamenanému zůstatku úvěru. Rozdělení se uloží, dluh se ale znovu nesnižuje.",
+    "mortgageScheduleFill": "Vyplněno ze splátky dle splátkového kalendáře ze dne {{date}} (úrok {{interest}}). Zkontrolujte to podle výpisu z banky.",
     "mortgageBankManagedNote": "Zůstatek tohoto úvěru hlásí vaše banka, proto se rozdělení uloží bez opětovného zaúčtování jistiny.",
     "section": "Finance",
     "monthPrevious": "Předchozí měsíc",

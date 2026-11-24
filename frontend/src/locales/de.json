@@ -940,6 +940,7 @@
     "mortgageSaveError": "Aufteilung konnte nicht gespeichert werden. Prüfen Sie, ob die Teilbeträge die Zahlung ergeben.",
     "mortgageSavedSummary": "Gespeicherte Summen: {{currency}} {{principal}} Tilgung ({{principalPercentage}}%) und {{currency}} {{interest}} Zinsen ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "Diese Zahlung liegt vor dem erfassten Darlehenssaldo. Die Aufteilung wird gespeichert, die Schuld wird aber nicht erneut verringert.",
+    "mortgageScheduleFill": "Aus der Rate vom {{date}} im Tilgungsplan übernommen ({{interest}} Zinsen). Prüfen Sie es anhand Ihres Kontoauszugs.",
     "mortgageBankManagedNote": "Ihre Bank meldet den Saldo dieses Darlehens, daher wird die Aufteilung gespeichert, ohne die Tilgung erneut zu buchen.",
     "section": "Finanzen",
     "monthPrevious": "Vorheriger Monat",

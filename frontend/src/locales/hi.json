@@ -940,6 +940,7 @@
     "mortgageSaveError": "ऋण विवरण सहेजा नहीं जा सका। जाँचें कि हिस्सों का योग भुगतान के बराबर है।",
     "mortgageSavedSummary": "सहेजा गया कुल: {{currency}} {{principal}} मूलधन ({{principalPercentage}}%) और {{currency}} {{interest}} ब्याज ({{interestPercentage}}%)",
     "mortgageHistoricalNote": "यह भुगतान दर्ज किए गए ऋण शेष से पहले का है। इसका विभाजन सहेजा गया है, पर ऋण दोबारा कम नहीं किया जाता।",
+    "mortgageScheduleFill": "अनुसूची की {{date}} की किस्त से भरा गया ({{interest}} ब्याज)। इसे अपने बैंक स्टेटमेंट से मिलाकर देख लें।",
     "mortgageBankManagedNote": "इस ऋण का शेष आपका बैंक बताता है, इसलिए विभाजन सहेजा जाता है और मूलधन दोबारा दर्ज नहीं होता।",
     "section": "वित्तीय",
     "monthPrevious": "पिछला महीना",
