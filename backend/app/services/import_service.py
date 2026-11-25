@@ -37,10 +37,11 @@ from app.services.credit_card_service import apply_effective_date
 from app.services.category_service import get_assignable_category_ids
 from app.services.rule_engine import apply_rule_actions, evaluate_conditions, merge_notes
 from app.services.rule_service import (
+    LoanSplitCandidates,
     apply_rules_to_transaction,
     load_workspace_rules,
     preview_rules_and_loan,
-    split_loan_payment,
+    split_loan_payments_in_date_order,
 )
 from app.services.fx_rate_service import stamp_account_amount, stamp_primary_amount
 from app.services.payee_service import get_or_create_payee
@@ -1369,6 +1370,9 @@ async def import_transactions(
 
     imported = 0
     landed: list[Transaction] = []
+    # Mortgage payments the rules asked to split, split oldest first once
+    # every row is in: a file may list its newest payment first (ADR 0069).
+    loan_splits: LoanSplitCandidates = []
     skipped = 0
     matched_existing_ids: set[uuid.UUID] = set()
     effective_format = (detected_format or source or "").lower()
@@ -1603,7 +1607,7 @@ async def import_transactions(
             if rule_loan_id is not None:
                 # The placeholder now stands for the posted charge; a split
                 # across categories it already has wins (ADR 0069).
-                await split_loan_payment(session, user_id, placeholder, rule_loan_id)
+                loan_splits.append((placeholder, rule_loan_id))
             imported += 1
             continue
 
@@ -1644,13 +1648,12 @@ async def import_transactions(
             user_id,
             incoming,
             # A split brought back from an export keeps its categories; rules
-            # never categorize a split row. Nor do they split it as a mortgage
-            # payment, which would leave no room for its categories below, and
-            # the same goes for a split bill's parts (ADR 0069).
+            # never categorize a split row.
             skip_category_rules=txn_data.force_uncategorized or split_payload is not None,
             workspace_rules=workspace_rules,
-            split_loan_payments=split_payload is None
-            and not category_line_service.bill_split_claims(recurring_link),
+            # Split after the loop, once the row has its parts: a split across
+            # categories (the file's or a split bill's) wins (ADR 0069).
+            split_later=loan_splits,
         )
         if split_payload is not None:
             try:
@@ -1674,6 +1677,8 @@ async def import_transactions(
 
         imported += 1
         landed.append(incoming)
+
+    await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
     # Update import log with actual imported count
     import_log.transaction_count = imported

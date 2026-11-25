@@ -457,16 +457,6 @@ def copy_lines_to(tx: Transaction, source_lines) -> bool:
     return True
 
 
-def bill_split_claims(rec: Optional[RecurringTransaction]) -> bool:
-    """Whether a charge this recurring bill claims may take the bill's parts.
-
-    Decided before the rules run: a rule's mortgage split would block the
-    parts `apply_template_split` hands over afterwards, and the bill's
-    split across categories wins (ADR 0069).
-    """
-    return rec is not None and bool(rec.has_category_lines)
-
-
 async def apply_template_split(
     session: AsyncSession, tx: Transaction, rec: RecurringTransaction
 ) -> None:

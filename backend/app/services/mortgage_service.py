@@ -1,6 +1,6 @@
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional, Sequence
 
@@ -321,6 +321,49 @@ def nearest_installment(
         row for row in installments if abs((row.due_date - day).days) <= INSTALMENT_MATCH_DAYS
     ]
     return min(near, key=lambda row: (abs((row.due_date - day).days), row.due_date), default=None)
+
+
+async def instalment_split_elsewhere(
+    session: AsyncSession, loan: Account, due_date: date, payment_id: uuid.UUID
+) -> bool:
+    """Whether another payment already holds this loan's regular part for the
+    instalment due on ``due_date``.
+
+    A second debit near the same instalment (an extra payment a few days
+    after it) is not a second month's instalment. Only a payment within the
+    match window of ``due_date`` can be matched to it, so the schedule is
+    computed only when such a payment exists.
+    """
+    window = timedelta(days=INSTALMENT_MATCH_DAYS)
+    days = (
+        await session.execute(
+            select(Transaction.date)
+            .join(
+                MortgagePaymentAllocation,
+                MortgagePaymentAllocation.payment_transaction_id == Transaction.id,
+            )
+            .where(
+                MortgagePaymentAllocation.workspace_id == loan.workspace_id,
+                MortgagePaymentAllocation.loan_account_id == loan.id,
+                MortgagePaymentAllocation.kind == "regular",
+                MortgagePaymentAllocation.payment_transaction_id != payment_id,
+                Transaction.date.between(due_date - window, due_date + window),
+            )
+        )
+    ).scalars().all()
+    if not days:
+        return False
+    # Local import: account_service imports this module.
+    from app.services import account_service
+
+    installments = await account_service.loan_installments(session, loan)
+    if not installments:
+        return False
+    for day in days:
+        match = nearest_installment(installments, day)
+        if match is not None and match.due_date == due_date:
+            return True
+    return False
 
 
 async def suggest_payment_split(

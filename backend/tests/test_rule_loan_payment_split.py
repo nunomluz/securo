@@ -837,8 +837,12 @@ async def _sync(
     connection_id: uuid.UUID,
     *,
     day: date = PAID,
+    charges: Optional[list[tuple[str, date, str]]] = None,
 ) -> None:
+    """Sync one 600.00 charge on `day`, or `charges` (id, date, amount) in that order."""
     from app.providers.base import AccountData, TransactionData
+
+    charges = charges or [("charge-1", day, "600.00")]
 
     provider = AsyncMock()
     provider.refresh_credentials = AsyncMock(return_value={"token": "t"})
@@ -856,14 +860,15 @@ async def _sync(
     provider.get_transactions = AsyncMock(
         return_value=[
             TransactionData(
-                external_id="charge-1",
+                external_id=external_id,
                 description=BANK_TEXT,
-                amount=Decimal("600.00"),
-                date=day,
+                amount=Decimal(amount),
+                date=charged_on,
                 type="debit",
                 status="posted",
                 currency="EUR",
             )
+            for external_id, charged_on, amount in charges
         ]
     )
     with (
@@ -1063,3 +1068,176 @@ async def test_a_split_placeholder_keeps_its_parts_when_the_charge_is_folded_in(
     assert row.id == placeholder_id
     assert (row.status, row.has_category_lines) == ("posted", True)
     assert await _allocations(session, placeholder_id) == []
+
+
+# --- Batches, extra payments, generated bills, the rule preview ------------------
+
+APRIL = date(2024, 4, 3)
+# The May payment, after April's split posted 308.33 of principal.
+MAY_AFTER_APRIL = ("regular", Decimal("309.23"), Decimal("290.77"), Decimal("0.00"))
+
+
+async def _by_date(session: AsyncSession, account_id: uuid.UUID) -> dict[date, list[tuple]]:
+    return {
+        row.date: [_figures(a) for a in await _allocations(session, row.id)]
+        for row in await _rows(session, account_id)
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_import_listing_the_newest_payment_first_splits_in_date_order(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    await import_transactions(
+        session,
+        test_workspace.id,
+        test_user.id,
+        checking.id,
+        [
+            TransactionImport(
+                description=BANK_TEXT,
+                amount=Decimal("600.00"),
+                date=day,
+                type="debit",
+                currency="EUR",
+            )
+            for day in (PAID, APRIL)
+        ],
+        "csv",
+    )
+
+    assert await _by_date(session, checking.id) == {
+        APRIL: [SUGGESTED],
+        PAID: [MAY_AFTER_APRIL],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_sync_listing_the_newest_payment_first_splits_in_date_order(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    connection_id, account_id = await _synced_checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    await _sync(
+        session,
+        test_user,
+        test_workspace,
+        connection_id,
+        charges=[("may", PAID, "600.00"), ("april", APRIL, "600.00")],
+    )
+
+    assert await _by_date(session, account_id) == {
+        APRIL: [SUGGESTED],
+        PAID: [MAY_AFTER_APRIL],
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_extra_payment_near_a_split_instalment_is_not_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    instalment = await _payment(session, checking)
+    await _apply(session, test_user, instalment)
+    await session.commit()
+    extra = await _payment(session, checking, day=date(2024, 5, 8), amount="10000.00")
+
+    await _apply(session, test_user, extra)
+
+    assert [_figures(a) for a in await _allocations(session, instalment.id)] == [SUGGESTED]
+    assert await _allocations(session, extra.id) == []
+    # The dialog still offers to fill it in, with the person looking.
+    assert (
+        await mortgage_service.suggest_payment_split(
+            session, loan, extra.date, extra.amount
+        )
+    ) is not None
+
+
+@pytest.mark.asyncio
+async def test_an_imported_extra_payment_listed_first_leaves_the_instalment_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    await import_transactions(
+        session,
+        test_workspace.id,
+        test_user.id,
+        checking.id,
+        [
+            TransactionImport(
+                description=BANK_TEXT,
+                amount=Decimal(amount),
+                date=day,
+                type="debit",
+                currency="EUR",
+            )
+            for day, amount in ((date(2024, 5, 8), "10000.00"), (PAID, "600.00"))
+        ],
+        "csv",
+    )
+
+    assert await _by_date(session, checking.id) == {
+        PAID: [SUGGESTED],
+        date(2024, 5, 8): [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_generated_occurrence_is_not_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    account_id = checking.id
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    await _bill(session, test_user, test_workspace, account_id)
+
+    # A manual account: the occurrence is generated posted.
+    assert await generate_pending(session, test_user.id, up_to=PAID) == 1
+
+    (row,) = await _rows(session, account_id)
+    assert row.status == "posted"
+    assert await _allocations(session, row.id) == []
+    assert await _principal_entries(session, loan) == []
+
+
+@pytest.mark.asyncio
+async def test_the_rule_preview_counts_the_payments_saving_splits(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    may = await _payment(session, checking)
+    april = await _payment(session, checking, day=APRIL)
+    extra = await _payment(session, checking, day=date(2024, 5, 8), amount="10000.00")
+    rule = await _rule(session, test_user, test_workspace, loan.id)
+
+    preview = await rule_service.preview_rule(
+        session,
+        test_workspace.id,
+        rule.conditions_op,
+        rule.conditions,
+        rule.actions,
+    )
+    assert await _allocations(session, may.id) == []
+    saved = await rule_service.apply_single_rule(session, test_workspace.id, rule)
+
+    assert (preview.matched, preview.will_change, saved) == (3, 2, 2)
+    assert {item.id: item.will_change for item in preview.sample} == {
+        april.id: True,
+        may.id: True,
+        extra.id: False,
+    }
+    assert await _allocations(session, extra.id) == []
