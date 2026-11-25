@@ -1639,9 +1639,11 @@ async def import_transactions(
             user_id,
             incoming,
             # A split brought back from an export keeps its categories; rules
-            # never categorize a split row.
+            # never categorize a split row, nor split it as a mortgage payment,
+            # which would leave no room for its categories below.
             skip_category_rules=txn_data.force_uncategorized or split_payload is not None,
             workspace_rules=workspace_rules,
+            split_loan_payments=split_payload is None,
         )
         if split_payload is not None:
             try:

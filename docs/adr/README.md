@@ -82,3 +82,4 @@ Each file here records one decision about how Securo is built: what we chose, wh
 | [0066](0066-loan-contract-periods.md) | A loan's rate comes from contract periods, overrides and a shared index table |
 | [0067](0067-euribor-from-the-ecb.md) | Euribor comes from the ECB Data Portal, behind one switch, off by default |
 | [0068](0068-early-repayment-principal-is-not-an-expense.md) | An early repayment's principal is not an expense |
+| [0069](0069-a-rule-can-split-a-mortgage-payment.md) | A rule can split a mortgage payment, on a real posted payment and only with a confirmed rate |

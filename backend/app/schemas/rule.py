@@ -60,7 +60,7 @@ RuleConditionNode = Union[RuleConditionGroup, RuleCondition]
 
 
 class RuleAction(BaseModel):
-    op: str      # set_category, set_payee, set_description, append_notes, ignore
+    op: str      # set_category, set_payee, set_description, append_notes, ignore, split_loan_payment (ADR 0069)
     value: Any   # entity UUID or text depending on action
 
 

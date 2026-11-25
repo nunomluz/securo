@@ -1,0 +1,800 @@
+"""A rule that splits a mortgage payment from the loan's rate (ADR 0069)."""
+
+import uuid
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Optional
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.account import Account
+from app.models.asset import Asset
+from app.models.bank_connection import BankConnection
+from app.models.category import Category
+from app.models.mortgage_payment_allocation import (
+    MORTGAGE_PRINCIPAL_SOURCE,
+    MortgagePaymentAllocation,
+)
+from app.models.reference_rate import ReferenceRate
+from app.models.rule import Rule
+from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.schemas.loan_terms import LoanContractPeriodsReplace
+from app.schemas.mortgage_payment import AllocationInput
+from app.schemas.transaction import ImportCategoryLine, TransactionImport
+from app.services import loan_terms_service, mortgage_service, rule_service
+from app.services.import_service import import_transactions
+
+FIRST = date(2024, 1, 1)
+PAID = date(2024, 5, 3)
+BANK_TEXT = "HOUSING BANK LOAN 123"
+MESSAGE = "Choose a mortgage linked to a property that isn't connected to a bank"
+
+
+async def _connection(session: AsyncSession, user: User, workspace: Workspace) -> BankConnection:
+    connection = BankConnection(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        provider="test",
+        external_id=f"ext-{uuid.uuid4()}",
+        institution_name="Bank",
+        credentials={"token": "fake"},
+        status="active",
+        settings={},
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(connection)
+    await session.flush()
+    return connection
+
+
+async def _checking(
+    session: AsyncSession, user: User, workspace: Workspace, currency: str = "EUR"
+) -> Account:
+    account = Account(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        name=f"Current {currency}",
+        type="checking",
+        balance=Decimal("0"),
+        currency=currency,
+    )
+    session.add(account)
+    await session.commit()
+    return account
+
+
+async def _loan(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    *,
+    secured: bool = True,
+    connected: bool = False,
+    rate: Optional[str] = "3.5",
+    rate_period: Optional[str] = "yearly_nominal",
+    name: str = "Mortgage",
+) -> Account:
+    asset_id = None
+    if secured:
+        home = Asset(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            workspace_id=workspace.id,
+            name=f"Home for {name}",
+            type="real_estate",
+            currency="EUR",
+            valuation_method="manual",
+        )
+        session.add(home)
+        await session.flush()
+        asset_id = home.id
+    connection_id = (await _connection(session, user, workspace)).id if connected else None
+    loan = Account(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        name=name,
+        type="loan",
+        balance=Decimal("0"),
+        currency="EUR",
+        secured_asset_id=asset_id,
+        connection_id=connection_id,
+        loan_kind="mortgage",
+        loan_original_amount=Decimal("100000.00"),
+        loan_interest_rate=Decimal(rate) if rate is not None else None,
+        loan_rate_period=rate_period,
+        loan_term_months=300,
+        loan_first_payment_date=FIRST,
+        loan_amortization="price",
+    )
+    session.add(loan)
+    await session.flush()
+    _opening(session, loan, date(2023, 12, 1), "100000.00")
+    await session.commit()
+    return loan
+
+
+def _opening(session: AsyncSession, loan: Account, day: date, amount: str) -> None:
+    session.add(
+        Transaction(
+            id=uuid.uuid4(),
+            user_id=loan.user_id,
+            workspace_id=loan.workspace_id,
+            account_id=loan.id,
+            description="Opening balance",
+            amount=Decimal(amount),
+            currency=loan.currency,
+            date=day,
+            type="debit",
+            source="opening_balance",
+            status="posted",
+        )
+    )
+
+
+async def _payment(
+    session: AsyncSession,
+    account: Account,
+    *,
+    day: date = PAID,
+    amount: str = "600.00",
+    status: str = "posted",
+    kind: str = "debit",
+    **fields,
+) -> Transaction:
+    payment = Transaction(
+        id=uuid.uuid4(),
+        user_id=account.user_id,
+        workspace_id=account.workspace_id,
+        account_id=account.id,
+        description=BANK_TEXT,
+        amount=Decimal(amount),
+        currency=account.currency,
+        date=day,
+        effective_date=day,
+        type=kind,
+        source="manual",
+        status=status,
+        **fields,
+    )
+    session.add(payment)
+    await session.commit()
+    return payment
+
+
+async def _rule(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    loan_id,
+    *,
+    priority: int = 0,
+    extra_actions: tuple = (),
+    name: str = "Mortgage payment",
+) -> Rule:
+    rule = Rule(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        name=name,
+        conditions_op="and",
+        conditions=[{"field": "description", "op": "contains", "value": "HOUSING BANK"}],
+        actions=[{"op": "split_loan_payment", "value": str(loan_id)}, *extra_actions],
+        priority=priority,
+        is_active=True,
+    )
+    session.add(rule)
+    await session.commit()
+    return rule
+
+
+async def _allocations(session: AsyncSession, payment_id) -> list[MortgagePaymentAllocation]:
+    result = await session.execute(
+        select(MortgagePaymentAllocation).where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_id
+        )
+    )
+    return list(result.scalars().all())
+
+
+async def _principal_entries(session: AsyncSession, loan: Account) -> list[Transaction]:
+    result = await session.execute(
+        select(Transaction).where(
+            Transaction.account_id == loan.id,
+            Transaction.source == MORTGAGE_PRINCIPAL_SOURCE,
+        )
+    )
+    return list(result.scalars().all())
+
+
+async def _apply(session: AsyncSession, user: User, payment: Transaction) -> None:
+    await rule_service.apply_rules_to_transaction(session, user.id, payment)
+
+
+def _figures(allocation: MortgagePaymentAllocation) -> tuple:
+    return (
+        allocation.kind,
+        allocation.principal_amount,
+        allocation.interest_amount,
+        allocation.fee_amount,
+    )
+
+
+SUGGESTED = ("regular", Decimal("308.33"), Decimal("291.67"), Decimal("0.00"))
+
+
+async def _periods(session: AsyncSession, loan: Account, *periods: dict) -> None:
+    saved = await loan_terms_service.replace_periods(
+        session,
+        loan.id,
+        loan.workspace_id,
+        LoanContractPeriodsReplace.model_validate({"periods": list(periods)}),
+    )
+    assert saved is not None
+
+
+async def _publish(session: AsyncSession, code: str, values: dict[date, str]) -> None:
+    for month, value in values.items():
+        session.add(
+            ReferenceRate(
+                index_code=code,
+                period=month,
+                value=Decimal(value),
+                source="ecb",
+                fetched_at=datetime.now(timezone.utc),
+            )
+        )
+    await session.commit()
+
+
+# --- Saving a rule -------------------------------------------------------------
+
+
+def _actions(value) -> list[dict]:
+    return [{"op": "split_loan_payment", "value": value}]
+
+
+@pytest.mark.asyncio
+async def test_a_rule_can_name_a_mortgage(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    loan = await _loan(session, test_user, test_workspace)
+
+    await rule_service.validate_rule_definition(
+        session, test_workspace.id, [], _actions(str(loan.id))
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["checking", "unsecured", "connected", "unknown", "garbage"])
+async def test_a_rule_rejects_anything_but_a_mortgage_kept_by_hand(
+    target: str, session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    if target == "checking":
+        value = str((await _checking(session, test_user, test_workspace)).id)
+    elif target == "unsecured":
+        value = str((await _loan(session, test_user, test_workspace, secured=False)).id)
+    elif target == "connected":
+        value = str((await _loan(session, test_user, test_workspace, connected=True)).id)
+    elif target == "unknown":
+        value = str(uuid.uuid4())
+    else:
+        value = "not-an-id"
+
+    with pytest.raises(ValueError) as exc:
+        await rule_service.validate_rule_definition(session, test_workspace.id, [], _actions(value))
+    assert str(exc.value) == MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_a_rule_cannot_name_another_workspaces_mortgage(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    other = Workspace(id=uuid.uuid4(), name="Other", created_by_user_id=test_user.id)
+    session.add(other)
+    await session.flush()
+    loan = await _loan(session, test_user, other)
+
+    with pytest.raises(ValueError) as exc:
+        await rule_service.validate_rule_definition(
+            session, test_workspace.id, [], _actions(str(loan.id))
+        )
+    assert str(exc.value) == MESSAGE
+
+
+@pytest.mark.asyncio
+async def test_the_rules_route_saves_and_rejects_the_action(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    loan = await _loan(session, test_user, test_workspace)
+    unsecured = await _loan(session, test_user, test_workspace, secured=False, name="Car")
+    body = {
+        "name": "Mortgage",
+        "conditions": [{"field": "description", "op": "contains", "value": "HOUSING"}],
+        "apply_to_existing": False,
+    }
+
+    saved = await client.post(
+        "/api/rules", headers=auth_headers, json={**body, "actions": _actions(str(loan.id))}
+    )
+    rejected = await client.post(
+        "/api/rules",
+        headers=auth_headers,
+        json={**body, "name": "Car", "actions": _actions(str(unsecured.id))},
+    )
+
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["actions"] == _actions(str(loan.id))
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == MESSAGE
+
+
+# --- Where rules run -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_matching_payment_is_split_without_the_rule_committing(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    payment = await _payment(session, checking)
+    payment_id, loan_id = payment.id, loan.id
+
+    await _apply(session, test_user, payment)
+
+    allocations = await _allocations(session, payment_id)
+    assert [(_figures(row), row.loan_account_id) for row in allocations] == [(SUGGESTED, loan_id)]
+    entries = await _principal_entries(session, loan)
+    assert [(entry.amount, entry.date, entry.type) for entry in entries] == [
+        (Decimal("308.33"), PAID, "credit")
+    ]
+    assert allocations[0].loan_transaction_id == entries[0].id
+
+    # The caller owns the transaction: nothing was committed.
+    await session.rollback()
+    assert await _allocations(session, payment_id) == []
+    remaining = await session.execute(
+        select(Transaction.id).where(
+            Transaction.account_id == loan_id,
+            Transaction.source == MORTGAGE_PRINCIPAL_SOURCE,
+        )
+    )
+    assert remaining.all() == []
+
+
+@pytest.mark.asyncio
+async def test_an_imported_payment_is_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    imported, _, _, _ = await import_transactions(
+        session,
+        test_workspace.id,
+        test_user.id,
+        checking.id,
+        [
+            TransactionImport(
+                description=BANK_TEXT,
+                amount=Decimal("600.00"),
+                date=PAID,
+                type="debit",
+                currency="EUR",
+            )
+        ],
+        "csv",
+    )
+
+    assert imported == 1
+    payment = (
+        await session.execute(select(Transaction).where(Transaction.account_id == checking.id))
+    ).scalar_one()
+    allocations = await _allocations(session, payment.id)
+    assert [_figures(row) for row in allocations] == [SUGGESTED]
+    assert len(await _principal_entries(session, loan)) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_imported_split_across_categories_keeps_its_categories(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    for name in ("Housing", "Insurance"):
+        session.add(
+            Category(id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, name=name)
+        )
+    await session.commit()
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    await import_transactions(
+        session,
+        test_workspace.id,
+        test_user.id,
+        checking.id,
+        [
+            TransactionImport(
+                description=BANK_TEXT,
+                amount=Decimal("600.00"),
+                date=PAID,
+                type="debit",
+                currency="EUR",
+                category_lines=[
+                    ImportCategoryLine(category_name="Housing", amount=Decimal("550.00")),
+                    ImportCategoryLine(category_name="Insurance", amount=Decimal("50.00")),
+                ],
+            )
+        ],
+        "csv",
+    )
+
+    payment = (
+        await session.execute(select(Transaction).where(Transaction.account_id == checking.id))
+    ).scalar_one()
+    assert payment.has_category_lines is True
+    assert await _allocations(session, payment.id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_payment_created_by_hand_is_split(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    response = await client.post(
+        "/api/transactions",
+        headers=auth_headers,
+        json={
+            "account_id": str(checking.id),
+            "description": BANK_TEXT,
+            "amount": "600.00",
+            "date": PAID.isoformat(),
+            "type": "debit",
+            "currency": "EUR",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    allocations = await _allocations(session, uuid.UUID(response.json()["id"]))
+    assert [_figures(row) for row in allocations] == [SUGGESTED]
+
+
+@pytest.mark.asyncio
+async def test_a_pending_payment_is_split_once_it_posts(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    payment = await _payment(session, checking, status="pending")
+
+    await _apply(session, test_user, payment)
+    await session.commit()
+    assert await _allocations(session, payment.id) == []
+
+    payment.status = "posted"
+    await rule_service.apply_rules_to_settled_transaction(
+        session, test_user.id, payment, manual_description=False
+    )
+
+    assert [_figures(row) for row in await _allocations(session, payment.id)] == [SUGGESTED]
+    assert len(await _principal_entries(session, loan)) == 1
+
+
+async def _split_by_hand(
+    session: AsyncSession, user: User, payment: Transaction, checking: Account, loan: Account
+) -> MortgagePaymentAllocation:
+    await mortgage_service.replace_allocations(
+        session,
+        workspace_id=payment.workspace_id,
+        user_id=user.id,
+        payment=payment,
+        payment_account=checking,
+        allocations=[
+            AllocationInput(
+                loan_account_id=loan.id,
+                principal_amount=Decimal("350.00"),
+                interest_amount=Decimal("250.00"),
+            )
+        ],
+    )
+    (allocation,) = await _allocations(session, payment.id)
+    return allocation
+
+
+@pytest.mark.asyncio
+async def test_a_payment_split_by_hand_is_left_alone(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    rule = await _rule(session, test_user, test_workspace, loan.id)
+    payment = await _payment(session, checking)
+    manual = await _split_by_hand(session, test_user, payment, checking, loan)
+    before = (manual.id, _figures(manual), manual.loan_transaction_id)
+
+    await _apply(session, test_user, payment)
+    await session.commit()
+    single = await rule_service.apply_single_rule(session, test_workspace.id, rule)
+    await rule_service.apply_all_rules(session, test_workspace.id)
+
+    assert single == 0
+    rows = await _allocations(session, payment.id)
+    assert [(row.id, _figures(row), row.loan_transaction_id) for row in rows] == [before]
+    entries = await _principal_entries(session, loan)
+    assert [entry.amount for entry in entries] == [Decimal("350.00")]
+
+
+@pytest.mark.asyncio
+async def test_applying_to_existing_splits_history_in_date_order(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    # The later payment is stored first, so a pass in storage order would
+    # charge it interest on a balance its predecessor had not reduced yet.
+    may = await _payment(session, checking)
+    april = await _payment(session, checking, day=date(2024, 4, 3))
+    rule = await _rule(session, test_user, test_workspace, loan.id)
+
+    count = await rule_service.apply_single_rule(session, test_workspace.id, rule)
+
+    assert count == 2
+    assert [_figures(row) for row in await _allocations(session, april.id)] == [SUGGESTED]
+    # 100 000 - 308.33 owed, at 3.5% a year.
+    assert [_figures(row) for row in await _allocations(session, may.id)] == [
+        ("regular", Decimal("309.23"), Decimal("290.77"), Decimal("0.00"))
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reapplying_every_rule_splits_unsplit_payments(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    payment = await _payment(session, checking)
+    await _rule(session, test_user, test_workspace, loan.id)
+
+    count = await rule_service.apply_all_rules(session, test_workspace.id)
+
+    assert count == 1
+    assert [_figures(row) for row in await _allocations(session, payment.id)] == [SUGGESTED]
+
+
+# --- When it does nothing ------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_projected_rate_is_not_used(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace, rate=None, rate_period=None)
+    await _periods(
+        session,
+        loan,
+        {"start_date": FIRST, "rate_type": "indexed", "index_code": "EURIBOR_12M", "spread": "1"},
+    )
+    # The reset on 2024-01-01 reads December 2023, not published yet.
+    await _publish(session, "EURIBOR_12M", {date(2023, 11, 1): "2.5"})
+    await _rule(session, test_user, test_workspace, loan.id)
+    payment = await _payment(session, checking, day=date(2024, 1, 3))
+    suggestion = await mortgage_service.suggest_payment_split(
+        session, loan, payment.date, payment.amount
+    )
+    assert suggestion is not None and suggestion.rate_confirmed is False
+
+    await _apply(session, test_user, payment)
+
+    assert await _allocations(session, payment.id) == []
+
+
+@pytest.mark.asyncio
+async def test_an_estimated_fixing_rate_is_not_used(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace, rate=None, rate_period=None)
+    await _periods(
+        session,
+        loan,
+        {
+            "start_date": FIRST,
+            "rate_type": "indexed",
+            "index_code": "EURIBOR_12M",
+            "spread": "1",
+            "index_method": "fixing",
+        },
+    )
+    await _publish(session, "EURIBOR_12M", {date(2024, 1, 1): "2.5"})
+    await _rule(session, test_user, test_workspace, loan.id)
+    payment = await _payment(session, checking, day=date(2024, 1, 3))
+    suggestion = await mortgage_service.suggest_payment_split(
+        session, loan, payment.date, payment.amount
+    )
+    assert suggestion is not None and suggestion.rate_confirmed is False
+
+    await _apply(session, test_user, payment)
+
+    assert await _allocations(session, payment.id) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "far_from_any_instalment",
+        "other_currency",
+        "transfer_leg",
+        "already_ignored",
+        "category_lines",
+        "credit",
+        "paid_from_a_loan",
+        "on_the_opening_balance_date",
+        "interest_above_the_amount",
+    ],
+)
+async def test_a_payment_that_does_not_fit_is_not_split(
+    case: str, session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    if case == "far_from_any_instalment":
+        # 30 days before the first instalment, after the opening balance.
+        payment = await _payment(session, checking, day=date(2023, 12, 2))
+    elif case == "other_currency":
+        dollars = await _checking(session, test_user, test_workspace, currency="USD")
+        payment = await _payment(session, dollars)
+    elif case == "transfer_leg":
+        payment = await _payment(session, checking, transfer_pair_id=uuid.uuid4())
+    elif case == "already_ignored":
+        payment = await _payment(session, checking, is_ignored=True)
+    elif case == "category_lines":
+        payment = await _payment(session, checking, has_category_lines=True)
+    elif case == "credit":
+        payment = await _payment(session, checking, kind="credit")
+    elif case == "paid_from_a_loan":
+        other_loan = await _loan(session, test_user, test_workspace, name="Other loan")
+        payment = await _payment(session, other_loan)
+    elif case == "on_the_opening_balance_date":
+        # A later snapshot already reflects the payment: no principal to post.
+        _opening(session, loan, PAID, "99691.67")
+        await session.commit()
+        payment = await _payment(session, checking)
+    else:
+        payment = await _payment(session, checking, amount="291.66")
+
+    await _apply(session, test_user, payment)
+
+    assert await _allocations(session, payment.id) == []
+    assert await _principal_entries(session, loan) == []
+
+
+@pytest.mark.asyncio
+async def test_a_payment_the_rules_ignore_is_not_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id, extra_actions=({"op": "ignore"},))
+    payment = await _payment(session, checking)
+
+    await _apply(session, test_user, payment)
+
+    assert payment.is_ignored is True
+    assert await _allocations(session, payment.id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_connected_or_unsecured_loan_saved_before_is_not_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    connected = await _loan(session, test_user, test_workspace, connected=True, name="Bank")
+    unsecured = await _loan(session, test_user, test_workspace, secured=False, name="Car")
+    # Rules saved before the loan changed: the rule checks again when it runs.
+    await _rule(session, test_user, test_workspace, connected.id, priority=1, name="A")
+    first = await _payment(session, checking)
+    await _apply(session, test_user, first)
+    assert await _allocations(session, first.id) == []
+
+    await session.execute(delete(Rule))
+    await _rule(session, test_user, test_workspace, unsecured.id, name="B")
+    second = await _payment(session, checking)
+    await _apply(session, test_user, second)
+    assert await _allocations(session, second.id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_first_matching_rule_names_the_loan(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    first_loan = await _loan(session, test_user, test_workspace, name="First")
+    second_loan = await _loan(session, test_user, test_workspace, name="Second")
+    await _rule(session, test_user, test_workspace, second_loan.id, priority=5, name="Later")
+    await _rule(session, test_user, test_workspace, first_loan.id, priority=1, name="Earlier")
+    payment = await _payment(session, checking)
+
+    await _apply(session, test_user, payment)
+
+    allocations = await _allocations(session, payment.id)
+    assert [row.loan_account_id for row in allocations] == [first_loan.id]
+    assert len(await _principal_entries(session, first_loan)) == 1
+    assert await _principal_entries(session, second_loan) == []
+
+
+@pytest.mark.asyncio
+async def test_previews_never_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    rule = await _rule(session, test_user, test_workspace, loan.id)
+    payment = await _payment(session, checking)
+
+    preview = await rule_service.preview_rules_for_transaction(session, test_user.id, payment)
+    response = await rule_service.preview_rule(
+        session,
+        test_workspace.id,
+        rule.conditions_op,
+        rule.conditions,
+        rule.actions,
+    )
+
+    assert preview is not payment
+    assert response.matched == 1
+    assert await _allocations(session, payment.id) == []
+    assert await _principal_entries(session, loan) == []
+
+
+@pytest.mark.asyncio
+async def test_a_split_the_service_refuses_is_skipped(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(
+        session,
+        test_user,
+        test_workspace,
+        loan.id,
+        extra_actions=({"op": "append_notes", "value": "#mortgage"},),
+    )
+    payment = await _payment(session, checking)
+
+    async def refuse(*args, **kwargs):
+        raise mortgage_service.MortgageSplitError("Nope")
+
+    monkeypatch.setattr(mortgage_service, "replace_allocations", refuse)
+
+    await _apply(session, test_user, payment)
+
+    assert payment.notes == "#mortgage"
+    assert await _allocations(session, payment.id) == []

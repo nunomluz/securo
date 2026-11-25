@@ -2,17 +2,20 @@
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.models.account import Account
 from app.models.rule import Rule
 from app.models.category import Category
 from app.models.payee import Payee
 from app.models.transaction import Transaction, provider_category_text
 
+from app.schemas.mortgage_payment import AllocationInput
 from app.schemas.rule import (
     RuleCreate,
     RuleExportPayload,
@@ -28,6 +31,7 @@ from app.services.category_defaults import (
     localized_name,
     name_variants,
 )
+from app.services import mortgage_service
 from app.services.category_service import get_assignable_category_ids
 from app.services.rule_engine import (
     apply_rule_actions,
@@ -55,7 +59,13 @@ _ALLOWED_CONDITION_OPS = {
 }
 _ALLOWED_ACTION_OPS = {
     "set_category", "set_payee", "set_description", "append_notes", "ignore",
+    "split_loan_payment",
 }
+# The one action that writes a related row rather than a field (ADR 0069).
+SPLIT_LOAN_PAYMENT_OP = "split_loan_payment"
+_SPLIT_LOAN_TARGET_ERROR = (
+    "Choose a mortgage linked to a property that isn't connected to a bank"
+)
 # The provider category is free text, so a numeric comparison would read the
 # label as 0 and match every row, including those without provider data.
 _PROVIDER_CATEGORY_CONDITION_OPS = {
@@ -157,6 +167,34 @@ async def validate_rule_definition(
                 raise ValueError("Description cannot be blank")
             if len(value.strip()) > 500:
                 raise ValueError("Description cannot exceed 500 characters")
+        elif op == SPLIT_LOAN_PAYMENT_OP:
+            if await _splittable_mortgage(session, workspace_id, value) is None:
+                raise ValueError(_SPLIT_LOAN_TARGET_ERROR)
+
+
+async def _splittable_mortgage(
+    session: AsyncSession, workspace_id: uuid.UUID, value
+) -> Optional[Account]:
+    """The loan a `split_loan_payment` action may name, or None.
+
+    A mortgage kept by hand: a loan in the workspace, linked to a property
+    (the split requires one) and not connected to a bank (the bank reports
+    a connected loan's balance, so principal is never posted to it).
+    """
+    try:
+        loan_id = uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+    loan = await session.get(Account, loan_id)
+    if (
+        loan is None
+        or loan.workspace_id != workspace_id
+        or loan.type != "loan"
+        or loan.secured_asset_id is None
+        or loan.connection_id is not None
+    ):
+        return None
+    return loan
 
 
 # ─── Universal rules (work for any language/country) ───
@@ -745,17 +783,42 @@ async def preview_rules_for_transaction(
     workspace_rules: "WorkspaceRules | None" = None,
 ) -> Transaction:
     """Apply active rules to a detached preview and return it without persistence."""
-    preview = _rule_preview(transaction)
-    await apply_rules_to_transaction(
+    preview, _ = await _preview_rules(
         session,
         user_id,
-        preview,
+        transaction,
         skip_category_rules=skip_category_rules,
         skip_description=skip_description,
         skip_payee=skip_payee,
         workspace_rules=workspace_rules,
     )
     return preview
+
+
+async def _preview_rules(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    transaction: Transaction,
+    skip_category_rules: bool = False,
+    *,
+    skip_description: bool = False,
+    skip_payee: bool = False,
+) -> tuple[Transaction, Optional[uuid.UUID]]:
+    """The detached preview, and the loan the rules would split it against.
+
+    A preview never writes, so it never splits a payment: the caller that
+    copies the preview onto a real row decides whether to split it.
+    """
+    preview = _rule_preview(transaction)
+    loan_id = await _run_rules(
+        session,
+        user_id,
+        preview,
+        skip_category_rules,
+        skip_description=skip_description,
+        skip_payee=skip_payee,
+    )
+    return preview, loan_id
 
 
 def description_is_manual(transaction: Transaction) -> bool:
@@ -831,7 +894,7 @@ async def apply_rules_to_settled_transaction(
     )
     if transaction.is_ignored:
         return
-    preview = await preview_rules_for_transaction(
+    preview, loan_id = await _preview_rules(
         session,
         user_id,
         transaction,
@@ -850,6 +913,9 @@ async def apply_rules_to_settled_transaction(
     # The preview started from the row's notes, so its notes keep the user's.
     transaction.notes = preview.notes
     transaction.is_ignored = preview.is_ignored
+    # The pending row was never split; now that it posted, it may be.
+    if loan_id is not None:
+        await _split_loan_payment(session, user_id, transaction, loan_id)
 
 
 def rule_payee_ids(rules: Iterable[Rule]) -> set[uuid.UUID]:
@@ -948,6 +1014,7 @@ async def apply_rules_to_transaction(
     skip_description: bool = False,
     skip_payee: bool = False,
     workspace_rules: WorkspaceRules | None = None,
+    split_loan_payments: bool = True,
 ) -> None:
     """Apply all active rules to a transaction, modifying it in-place. Commits nothing.
 
@@ -958,6 +1025,37 @@ async def apply_rules_to_transaction(
 
     `workspace_rules`, from `load_workspace_rules` for the transaction's own
     workspace, spares a batch the same lookups on every row.
+
+    When a matching rule asks for it and the row is a real, persisted payment,
+    the row is also split as a mortgage payment (ADR 0069); a row not yet in
+    the session, such as a preview, never is. `split_loan_payments=False`
+    leaves the split out.
+    """
+    loan_id = await _run_rules(
+        session,
+        user_id,
+        transaction,
+        skip_category_rules,
+        skip_description=skip_description,
+        skip_payee=skip_payee,
+        workspace_rules=workspace_rules,
+    )
+    if split_loan_payments and loan_id is not None:
+        await _split_loan_payment(session, user_id, transaction, loan_id)
+
+
+async def _run_rules(
+    session: AsyncSession, user_id: uuid.UUID, transaction: Transaction,
+    skip_category_rules: bool = False,
+    *,
+    skip_description: bool = False,
+    skip_payee: bool = False,
+    workspace_rules: WorkspaceRules | None = None,
+) -> Optional[uuid.UUID]:
+    """Apply the active rules' field actions to `transaction` in place.
+
+    Returns the loan the first matching rule (by priority) asks to split the
+    payment against, if any; the split itself is the caller's to make.
     """
     workspace_id = getattr(transaction, "workspace_id", None)
     if workspace_rules is not None and workspace_rules.workspace_id == workspace_id:
@@ -994,6 +1092,7 @@ async def apply_rules_to_transaction(
         session, getattr(transaction, "workspace_id", None), [transaction]
     )
 
+    loan_id: Optional[uuid.UUID] = None
     for rule in rules:
         conditions = rule.conditions or []
         actions = rule.actions or []
@@ -1008,6 +1107,108 @@ async def apply_rules_to_transaction(
                 existing_payee_ids=existing_payees,
                 ignored_category_ids=transfer_unsafe_categories,
             )
+            if loan_id is None:
+                loan_id = split_loan_target(actions)
+    return loan_id
+
+
+def split_loan_target(actions: Iterable) -> Optional[uuid.UUID]:
+    """The loan a rule's `split_loan_payment` action names, if it has one."""
+    for action in actions:
+        if _rule_item_value(action, "op") != SPLIT_LOAN_PAYMENT_OP:
+            continue
+        try:
+            return uuid.UUID(str(_rule_item_value(action, "value")))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+async def _split_loan_payment(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    transaction: Transaction,
+    loan_id: uuid.UUID,
+) -> bool:
+    """Split a payment a rule matched as a mortgage payment, without committing.
+
+    One regular part, from the loan's balance and its rate at the nearest
+    instalment (`mortgage_service.suggest_payment_split`). It only runs on a
+    real, persisted, posted debit with no mortgage split and no category
+    lines yet, in the loan's currency, against a mortgage kept by hand, and only with a rate
+    that is confirmed: a projected or estimated one would post the wrong
+    principal and shift every later split (ADR 0069). Anything else, or a
+    split the service refuses, leaves the row as it is. True when it split.
+    """
+    if (
+        transaction.id is None
+        or transaction not in session
+        or transaction.type != "debit"
+        or transaction.status != "posted"
+        or transaction.is_ignored
+        or transaction.transfer_pair_id is not None
+        or transaction.has_category_lines
+        or not transaction.amount
+    ):
+        return False
+    loan = await _splittable_mortgage(session, transaction.workspace_id, loan_id)
+    if loan is None or loan.currency != transaction.currency:
+        return False
+    account = await session.get(Account, transaction.account_id)
+    if account is None or account.type == "loan":
+        return False
+    if await mortgage_service.has_allocations(
+        session, transaction.id, transaction.workspace_id
+    ):
+        return False
+    amount = Decimal(str(transaction.amount))
+    suggestion = await mortgage_service.suggest_payment_split(
+        session, loan, transaction.date, amount
+    )
+    if suggestion is None or not suggestion.rate_confirmed:
+        return False
+    opening_date = await mortgage_service.opening_balance_date(session, loan)
+    if not mortgage_service.posts_principal(
+        loan, suggestion.principal, transaction.date, opening_date
+    ):
+        return False
+    try:
+        await mortgage_service.replace_allocations(
+            session,
+            workspace_id=transaction.workspace_id,
+            user_id=user_id,
+            payment=transaction,
+            payment_account=account,
+            allocations=[
+                AllocationInput(
+                    loan_account_id=loan.id,
+                    principal_amount=suggestion.principal,
+                    interest_amount=suggestion.interest,
+                    kind="regular",
+                    fee_amount=Decimal("0.00"),
+                )
+            ],
+            commit=False,
+        )
+    except mortgage_service.MortgageSplitError:
+        return False
+    return True
+
+
+async def _split_loan_payments_in_date_order(
+    session: AsyncSession, candidates: list[tuple[Transaction, uuid.UUID]],
+) -> set[uuid.UUID]:
+    """Split history oldest first; the ids of the payments that were split.
+
+    Each split posts principal that the next payment's interest is computed
+    on, so a later payment must never be split before an earlier one. The
+    payment's own author is the principal entry's author.
+    """
+    split: set[uuid.UUID] = set()
+    for tx, loan_id in sorted(candidates, key=lambda item: item[0].date):
+        if await _split_loan_payment(session, tx.user_id, tx, loan_id):
+            split.add(tx.id)
+    return split
 
 
 def _rule_effect_state(tx: Transaction) -> tuple:
@@ -1200,7 +1401,9 @@ async def apply_single_rule(
     transfer_unsafe_categories = await get_transfer_unsafe_category_ids(
         session, workspace_id, transactions
     )
-    count = 0
+    loan_id = split_loan_target(actions)
+    split_candidates: list[tuple[Transaction, uuid.UUID]] = []
+    changed: set[uuid.UUID] = set()
     for tx in transactions:
         matches = evaluate_conditions(rule.conditions_op, conditions, tx)
         if not matches and tx.original_description is not None:
@@ -1211,6 +1414,8 @@ async def apply_single_rule(
             )
         if not matches:
             continue
+        if loan_id is not None:
+            split_candidates.append((tx, loan_id))
 
         before = (
             tx.category_id,
@@ -1242,10 +1447,11 @@ async def apply_single_rule(
             tx.is_ignored,
         )
         if before != after:
-            count += 1
+            changed.add(tx.id)
 
+    changed |= await _split_loan_payments_in_date_order(session, split_candidates)
     await session.commit()
-    return count
+    return len(changed)
 
 
 async def apply_all_rules(session: AsyncSession, workspace_id: uuid.UUID) -> int:
@@ -1271,8 +1477,10 @@ async def apply_all_rules(session: AsyncSession, workspace_id: uuid.UUID) -> int
         session, workspace_id, transactions
     )
     count = 0
+    split_candidates: list[tuple[Transaction, uuid.UUID]] = []
     for tx in transactions:
         preserve_manual_description = _has_manual_description(tx)
+        loan_id: Optional[uuid.UUID] = None
         before = (
             tx.category_id,
             tx.payee_id,
@@ -1307,6 +1515,10 @@ async def apply_all_rules(session: AsyncSession, workspace_id: uuid.UUID) -> int
                     existing_payee_ids=existing_payees,
                     ignored_category_ids=transfer_unsafe_categories,
                 )
+                if loan_id is None:
+                    loan_id = split_loan_target(actions)
+        if loan_id is not None:
+            split_candidates.append((tx, loan_id))
 
         after = (
             tx.category_id,
@@ -1320,5 +1532,7 @@ async def apply_all_rules(session: AsyncSession, workspace_id: uuid.UUID) -> int
         if matched or before != after:
             count += 1
 
+    # Only a matched row is a candidate, and every matched row is counted.
+    await _split_loan_payments_in_date_order(session, split_candidates)
     await session.commit()
     return count
