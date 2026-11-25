@@ -13,9 +13,9 @@ from app.models.loan_contract_period import LoanContractPeriod
 from app.models.reference_rate import ReferenceRate
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
-from app.schemas.loan_terms import IndexCode, LoanContractPeriodsReplace, LoanRateOverridesReplace
+from app.schemas.loan_terms import IndexCode, IndexMethod, LoanContractPeriodsReplace, LoanRateOverridesReplace
 from app.services import loan_schedule, loan_terms_service
-from app.services.loan_schedule import INDEX_CODES, MAX_TERM_MONTHS, add_months
+from app.services.loan_schedule import INDEX_CODES, INDEX_METHODS, MAX_TERM_MONTHS, add_months
 
 TERMS = {
     "loan_kind": "mortgage",
@@ -118,6 +118,7 @@ def _old_payload(loan: dict, schedule: list, summary, current_debt: Decimal) -> 
 
 def test_the_index_codes_match_the_engine():
     assert get_args(IndexCode) == INDEX_CODES
+    assert get_args(IndexMethod) == INDEX_METHODS
 
 
 @pytest.mark.asyncio
@@ -669,3 +670,136 @@ async def test_a_loan_with_periods_keeps_its_type_and_first_payment(
     assert retyped.status_code == 400 and "contract periods" in retyped.json()["detail"]
     assert cleared.status_code == 400 and "first payment date" in cleared.json()["detail"]
 
+
+@pytest.mark.asyncio
+async def test_a_euribor_period_without_an_index_method_is_stored_as_monthly_average(
+    client: AsyncClient, auth_headers
+):
+    loan = await _loan(client, auth_headers)
+    base = f"/api/accounts/{loan['id']}/loan-periods"
+    period = {"start_date": FIRST.isoformat(), "rate_type": "indexed", "index_code": "EURIBOR_6M", "spread": "1"}
+
+    put = await client.put(base, headers=auth_headers, json={"periods": [period]})
+
+    assert put.status_code == 200, put.text
+    assert put.json()[0]["index_method"] == "monthly_average"
+    assert (await client.get(base, headers=auth_headers)).json()[0]["index_method"] == "monthly_average"
+
+
+@pytest.mark.asyncio
+async def test_a_fixing_index_method_round_trips(client: AsyncClient, auth_headers):
+    loan = await _loan(client, auth_headers)
+    base = f"/api/accounts/{loan['id']}/loan-periods"
+    period = {
+        "start_date": FIRST.isoformat(),
+        "rate_type": "indexed",
+        "index_code": "EURIBOR_12M",
+        "spread": "1",
+        "index_method": "fixing",
+    }
+
+    put = await client.put(base, headers=auth_headers, json={"periods": [period]})
+
+    assert put.status_code == 200, put.text
+    assert put.json()[0]["index_method"] == "fixing"
+    assert (await client.get(base, headers=auth_headers)).json()[0]["index_method"] == "fixing"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_index_method_is_rejected(client: AsyncClient, auth_headers):
+    loan = await _loan(client, auth_headers)
+    period = {
+        "start_date": FIRST.isoformat(),
+        "rate_type": "indexed",
+        "index_code": "EURIBOR_6M",
+        "spread": "1",
+        "index_method": "daily",
+    }
+
+    put = await client.put(f"/api/accounts/{loan['id']}/loan-periods", headers=auth_headers, json={"periods": [period]})
+
+    assert put.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "period",
+    [
+        _fixed(FIRST, index_method="fixing"),
+        _indexed(FIRST, "CUSTOM", reset_months=3, index_method="monthly_average"),
+    ],
+    ids=["fixed", "custom"],
+)
+async def test_only_a_euribor_period_has_an_index_method(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace, period: dict
+):
+    loan = await _loan(client, auth_headers)
+    account_id = uuid.UUID(loan["id"])
+
+    with pytest.raises(ValueError, match="index_method"):
+        await loan_terms_service.replace_periods(session, account_id, test_workspace.id, _periods(period))
+
+    assert await loan_terms_service.list_periods(session, account_id, test_workspace.id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_fixing_period_reads_the_resets_own_month(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    anchor = FIRST.replace(day=1)
+    loan = await _loan(client, auth_headers)
+    account = await session.get(loan_terms_service.Account, uuid.UUID(loan["id"]))
+    assert account is not None
+    await _publish(
+        session,
+        "EURIBOR_6M",
+        {add_months(anchor, -2): "2.1", add_months(anchor, -1): "2.2", anchor: "2.3"},
+    )
+
+    for method, expected_old in (("fixing", False), ("monthly_average", True)):
+        await loan_terms_service.replace_periods(
+            session,
+            account.id,
+            test_workspace.id,
+            _periods(_indexed(FIRST, index_method=method)),
+        )
+        _, values, _, _ = await loan_terms_service.schedule_inputs(session, account)
+        assert (("EURIBOR_6M", anchor) in values) is True
+        assert (("EURIBOR_6M", add_months(anchor, -2)) in values) is expected_old
+
+
+@pytest.mark.asyncio
+async def test_a_fixing_loan_lists_the_past_resets_still_to_confirm(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    first = _first_payment(8)
+    second = add_months(first, 6)
+    loan = await _loan(client, auth_headers, loan_first_payment_date=first.isoformat(), loan_term_months=36)
+    account_id = uuid.UUID(loan["id"])
+    await loan_terms_service.replace_periods(
+        session, account_id, test_workspace.id, _periods(_indexed(first, index_method="fixing"))
+    )
+    await _publish(session, "EURIBOR_6M", {first.replace(day=1): "2.2", second.replace(day=1): "2.4"})
+    await loan_terms_service.replace_overrides(
+        session, account_id, test_workspace.id, _overrides({"effective_date": first, "rate": "3.25"})
+    )
+
+    body = (await _schedule(client, auth_headers, loan)).json()
+
+    assert body["configured"] is True
+    assert body["rates_to_confirm"] == [second.isoformat()]
+    by_due = {row["due_date"]: row["rate_estimated"] for row in body["installments"]}
+    assert by_due[first.isoformat()] is False
+    assert by_due[add_months(first, 5).isoformat()] is False
+    assert by_due[second.isoformat()] is True
+    assert by_due[add_months(second, 1).isoformat()] is True
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_that_is_not_computed_has_nothing_to_confirm(client: AsyncClient, auth_headers):
+    loan = await _loan(client, auth_headers, loan_term_months=None)
+
+    body = (await _schedule(client, auth_headers, loan)).json()
+
+    assert body["configured"] is False
+    assert body["rates_to_confirm"] == []

@@ -26,6 +26,7 @@ The request is a plain `GET` of `https://data-api.ecb.europa.eu/service/data/FM/
 - To know which tenors to fetch, the job reads loan contract periods across all workspaces, but only index codes and dates, never amounts or names. This is why it is instance-wide, like FX rates, and not a workspace job.
 - A value is rewritten when the ECB later revises it; an unchanged value is not touched, so a repeat run writes nothing.
 - A failed fetch raises `ValueError("Euribor provider request failed")` without the URL; the next daily run retries.
+- A Euribor period's `index_method` is `monthly_average` or `fixing`. Values are applied rounded to 3 decimals, as banks apply them. A fixing-day contract is estimated from the ECB monthly average of the reset's own month and marked estimated (`rate_estimated`, and the reset in `rates_to_confirm` once it is past) until the person enters the bank's rate as an override, because no free daily source exists (EMMI requires registration, a 25-day delay, non-commercial use and no redistribution).
 - Without the switch nothing changes for anyone: rates come from overrides.
 
 ## Enforced by

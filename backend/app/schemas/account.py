@@ -232,6 +232,9 @@ class LoanInstallmentRead(BaseModel):
     rate_period: Optional[str] = None
     # True when an index value is not published yet and the latest is carried.
     projected_rate: bool = False
+    # True for a fixing-day rate estimated from the month's average: it stays
+    # an estimate until the person enters the bank's rate as an override.
+    rate_estimated: bool = False
 
 
 class LoanScheduleRead(BaseModel):
@@ -260,6 +263,8 @@ class LoanScheduleRead(BaseModel):
     # Resets with no index value and no override: the schedule waits for them
     # (configured stays false), the way `missing` waits for terms.
     missing_rates: list[date] = []
+    # Past resets of fixing-day contracts whose rate is still an estimate.
+    rates_to_confirm: list[date] = []
     # The rate of the next instalment (or the last one, once the term is over).
     current_rate: Optional[float] = None
     current_rate_period: Optional[str] = None

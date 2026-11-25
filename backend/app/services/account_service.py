@@ -1993,6 +1993,7 @@ async def get_loan_schedule(
         "current_debt": float(current_debt),
         "configured": False,
         "missing_rates": [],
+        "rates_to_confirm": [],
     }
     loan = await session.get(Account, account["id"])
     if loan is None:
@@ -2098,6 +2099,7 @@ async def get_loan_schedule(
             "rate": float(rate) if rate is not None else None,
             "rate_period": row.rate_period or origin_rate_period,
             "projected_rate": row.projected_rate,
+            "rate_estimated": row.rate_estimated,
         }
 
     payload.update(
@@ -2114,6 +2116,13 @@ async def get_loan_schedule(
         projected_payoff_date=summary.projected_payoff_date,
         paid_off=summary.paid_off,
         installments=[installment(row) for row in schedule],
+        rates_to_confirm=sorted(
+            {
+                row.rate_reset
+                for row in schedule
+                if row.rate_estimated and row.rate_reset is not None and row.rate_reset <= app_today()
+            }
+        ),
         current_rate=float(current_rate),
         current_rate_period=current_rate_period,
         next_reset_date=next_reset,

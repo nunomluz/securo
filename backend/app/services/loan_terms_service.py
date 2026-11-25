@@ -169,10 +169,11 @@ def _period_rows(
                     f"The period from {start} has a term_end_date beyond {MAX_TERM_MONTHS} months of payments"
                 )
 
+        index_method = None
         if period.rate_type == "fixed":
             if period.fixed_rate is None or period.rate_period is None:
                 raise ValueError(f"The fixed period from {start} needs fixed_rate and rate_period")
-            for field in ("index_code", "spread", "reset_months", "reset_anchor_date"):
+            for field in ("index_code", "spread", "reset_months", "reset_anchor_date", "index_method"):
                 if getattr(period, field) is not None:
                     raise ValueError(f"The fixed period from {start} cannot have {field}")
             rate_period = period.rate_period
@@ -192,6 +193,11 @@ def _period_rows(
                     f"The period from {start} has a reset_anchor_date after its start"
                 )
             rate_period = INDEXED_RATE_PERIOD
+            if period.index_code in INDEX_TENOR_MONTHS:
+                # Periods saved before the choice existed take the monthly average.
+                index_method = period.index_method or "monthly_average"
+            elif period.index_method is not None:
+                raise ValueError(f"The {period.index_code} period from {start} cannot have index_method")
 
         rows.append(
             LoanContractPeriod(
@@ -209,6 +215,7 @@ def _period_rows(
                 reset_anchor_date=period.reset_anchor_date,
                 term_end_date=period.term_end_date,
                 amortization=period.amortization,
+                index_method=index_method,
             )
         )
     return rows
@@ -407,6 +414,7 @@ def _terms(period: LoanContractPeriod) -> ContractTerms:
         reset_anchor_date=period.reset_anchor_date,
         term_end_date=period.term_end_date,
         amortization=period.amortization,
+        index_method=period.index_method,
     )
 
 
