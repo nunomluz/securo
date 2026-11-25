@@ -1,10 +1,9 @@
 import uuid
 from decimal import Decimal
-from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
@@ -14,25 +13,13 @@ from app.core.workspace_context import (
     current_writable_workspace,
 )
 from app.models.account import Account
-from app.models.category import Category
-from app.models.mortgage_payment_allocation import (
-    MORTGAGE_PRINCIPAL_SOURCE,
-    MortgagePaymentAllocation,
-)
+from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.transaction import Transaction
+from app.schemas.mortgage_payment import AllocationInput
 from app.services import mortgage_service
 from app.services.fx_rate_service import _resolve_rate
 
 router = APIRouter(prefix="/api/mortgage-payments", tags=["mortgage payments"])
-
-
-class AllocationInput(BaseModel):
-    loan_account_id: uuid.UUID
-    principal_amount: Decimal = Field(ge=0, decimal_places=2)
-    interest_amount: Decimal = Field(ge=0, decimal_places=2)
-    kind: Literal["regular", "early_repayment"] = "regular"
-    fee_amount: Decimal = Field(default=Decimal("0"), ge=0, decimal_places=2)
-    early_effect: Optional[Literal["reduce_payment", "reduce_term"]] = None
 
 
 class AllocationReplace(BaseModel):
@@ -117,32 +104,6 @@ async def _get_payment(
     return result.one_or_none()
 
 
-async def _delete_allocations(
-    session: AsyncSession, payment_id: uuid.UUID, workspace_id: uuid.UUID
-) -> None:
-    existing = await session.execute(
-        select(MortgagePaymentAllocation.loan_transaction_id).where(
-            MortgagePaymentAllocation.payment_transaction_id == payment_id,
-            MortgagePaymentAllocation.workspace_id == workspace_id,
-        )
-    )
-    loan_transaction_ids = [row[0] for row in existing.all() if row[0] is not None]
-    await session.execute(
-        delete(MortgagePaymentAllocation).where(
-            MortgagePaymentAllocation.payment_transaction_id == payment_id,
-            MortgagePaymentAllocation.workspace_id == workspace_id,
-        )
-    )
-    if loan_transaction_ids:
-        await session.execute(
-            delete(Transaction).where(
-                Transaction.id.in_(loan_transaction_ids),
-                Transaction.source == MORTGAGE_PRINCIPAL_SOURCE,
-            )
-        )
-    await session.flush()
-
-
 @router.get("/{payment_id}")
 async def get_mortgage_payment_allocations(
     payment_id: uuid.UUID,
@@ -166,59 +127,6 @@ async def get_mortgage_payment_allocations(
     return _payment_read(payment, payment_account, rows)
 
 
-async def _validate_payment_and_allocations(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    payment: Transaction,
-    payment_account: Account,
-    data: AllocationReplace,
-) -> dict[uuid.UUID, Account]:
-    if payment.type != "debit" or payment_account.type == "loan" or payment.amount <= 0:
-        raise HTTPException(400, "Mortgage allocations require a debit from a non-loan account")
-    if payment.status != "posted":
-        raise HTTPException(400, "Mortgage allocations require a posted payment")
-    if payment.is_ignored:
-        raise HTTPException(400, "An ignored payment cannot have a mortgage breakdown")
-    if payment.category_id is not None and await session.scalar(
-        select(Category.is_ignored).where(Category.id == payment.category_id)
-    ):
-        raise HTTPException(400, "A payment in an ignored category cannot have a mortgage breakdown")
-    if payment.transfer_pair_id is not None:
-        raise HTTPException(400, "A transfer to another account cannot be a mortgage payment")
-    if payment.has_category_lines:
-        raise HTTPException(
-            400, "Undo the split across categories before adding a mortgage breakdown"
-        )
-    for row in data.allocations:
-        if row.fee_amount > 0 and row.kind != "early_repayment":
-            raise HTTPException(400, "Only an early repayment can carry a fee")
-        if row.kind == "early_repayment" and row.early_effect is None:
-            raise HTTPException(400, "An early repayment needs to reduce the payment or the term")
-        if row.kind != "early_repayment" and row.early_effect is not None:
-            raise HTTPException(400, "Only an early repayment can have an effect on the loan")
-    total = sum(
-        (row.principal_amount + row.interest_amount + row.fee_amount for row in data.allocations),
-        Decimal("0.00"),
-    )
-    if total != payment.amount:
-        raise HTTPException(400, "Principal, interest and fee must add up to the payment amount")
-
-    ids = [row.loan_account_id for row in data.allocations]
-    result = await session.execute(
-        select(Account).where(
-            Account.id.in_(ids),
-            Account.workspace_id == workspace_id,
-            Account.type == "loan",
-        )
-    )
-    loans = {account.id: account for account in result.scalars().all()}
-    if len(loans) != len(ids):
-        raise HTTPException(400, "Every linked account must be a loan in this workspace")
-    if any(account.currency != payment.currency for account in loans.values()):
-        raise HTTPException(400, "Payment and loan parts must use the same currency")
-    return loans
-
-
 @router.put("/{payment_id}")
 async def replace_mortgage_payment_allocations(
     payment_id: uuid.UUID,
@@ -237,9 +145,16 @@ async def replace_mortgage_payment_allocations(
     payment, payment_account = payment_row
     # Reject invalid requests before pre-warming FX rates so malformed 400s
     # never initiate an on-demand FX sync.
-    await _validate_payment_and_allocations(
-        session, workspace_id, payment, payment_account, data
-    )
+    try:
+        await mortgage_service.validate_allocations(
+            session,
+            workspace_id=workspace_id,
+            payment=payment,
+            payment_account=payment_account,
+            allocations=data.allocations,
+        )
+    except mortgage_service.MortgageSplitError as e:
+        raise HTTPException(400, str(e))
     initial_currency, initial_date = payment.currency, payment.date
     if initial_currency != primary_currency:
         # Pre-warm FX rates outside the FOR UPDATE transaction because
@@ -253,44 +168,17 @@ async def replace_mortgage_payment_allocations(
     if payment_row is None:
         raise HTTPException(404, "Payment transaction not found")
     payment, payment_account = payment_row
-    loans = await _validate_payment_and_allocations(
-        session, workspace_id, payment, payment_account, data
-    )
-
-    await _delete_allocations(session, payment_id, workspace_id)
-
-    allocation_rows: list[tuple[MortgagePaymentAllocation, Account]] = []
-    for item in data.allocations:
-        loan = loans[item.loan_account_id]
-        loan_tx_id = None
-        opening_date = await mortgage_service.opening_balance_date(session, loan)
-        if mortgage_service.posts_principal(
-            loan, item.principal_amount, payment.date, opening_date
-        ):
-            loan_tx = await mortgage_service.create_principal_entry(
-                session,
-                loan,
-                user_id,
-                payment,
-                item.principal_amount,
-                allow_fetch=False,
-            )
-            loan_tx_id = loan_tx.id
-        allocation = MortgagePaymentAllocation(
+    try:
+        allocation_rows = await mortgage_service.replace_allocations(
+            session,
             workspace_id=workspace_id,
-            payment_transaction_id=payment_id,
-            loan_account_id=loan.id,
-            principal_amount=item.principal_amount,
-            interest_amount=item.interest_amount,
-            kind=item.kind,
-            fee_amount=item.fee_amount,
-            early_effect=item.early_effect,
-            loan_transaction_id=loan_tx_id,
+            user_id=user_id,
+            payment=payment,
+            payment_account=payment_account,
+            allocations=data.allocations,
         )
-        session.add(allocation)
-        allocation_rows.append((allocation, loan))
-
-    await session.commit()
+    except mortgage_service.MortgageSplitError as e:
+        raise HTTPException(400, str(e))
     return _payment_read(payment, payment_account, allocation_rows)
 
 
@@ -302,5 +190,5 @@ async def delete_mortgage_payment_allocations(
 ):
     if await _get_payment(session, payment_id, ctx.workspace.id, lock=True) is None:
         raise HTTPException(404, "Payment transaction not found")
-    await _delete_allocations(session, payment_id, ctx.workspace.id)
+    await mortgage_service.delete_allocations(session, payment_id, ctx.workspace.id)
     await session.commit()

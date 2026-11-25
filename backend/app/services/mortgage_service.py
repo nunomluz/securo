@@ -1,18 +1,25 @@
 import uuid
 from datetime import date
-from typing import Optional
+from decimal import Decimal
+from typing import Optional, Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
+from app.models.category import Category
 from app.models.mortgage_payment_allocation import (
     MORTGAGE_PRINCIPAL_SOURCE,
     MortgagePaymentAllocation,
 )
 from app.models.transaction import Transaction
+from app.schemas.mortgage_payment import AllocationInput
 from app.services.credit_card_service import apply_effective_date
 from app.services.fx_rate_service import stamp_primary_amount
+
+
+class MortgageSplitError(ValueError):
+    """A mortgage breakdown that cannot be saved; the message is user-facing."""
 
 
 async def opening_balance_date(session: AsyncSession, loan: Account) -> Optional[date]:
@@ -118,3 +125,166 @@ async def resync_principal_entries(session: AsyncSession, loan: Account) -> None
             if entry is not None:
                 await session.delete(entry)
     await session.flush()
+
+
+async def has_allocations(
+    session: AsyncSession, payment_id: uuid.UUID, workspace_id: uuid.UUID
+) -> bool:
+    return (
+        await session.scalar(
+            select(MortgagePaymentAllocation.id)
+            .where(
+                MortgagePaymentAllocation.payment_transaction_id == payment_id,
+                MortgagePaymentAllocation.workspace_id == workspace_id,
+            )
+            .limit(1)
+        )
+    ) is not None
+
+
+async def delete_allocations(
+    session: AsyncSession, payment_id: uuid.UUID, workspace_id: uuid.UUID
+) -> None:
+    existing = await session.execute(
+        select(MortgagePaymentAllocation.loan_transaction_id).where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_id,
+            MortgagePaymentAllocation.workspace_id == workspace_id,
+        )
+    )
+    loan_transaction_ids = [row[0] for row in existing.all() if row[0] is not None]
+    await session.execute(
+        delete(MortgagePaymentAllocation).where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_id,
+            MortgagePaymentAllocation.workspace_id == workspace_id,
+        )
+    )
+    if loan_transaction_ids:
+        await session.execute(
+            delete(Transaction).where(
+                Transaction.id.in_(loan_transaction_ids),
+                Transaction.source == MORTGAGE_PRINCIPAL_SOURCE,
+            )
+        )
+    await session.flush()
+
+
+async def validate_allocations(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    payment: Transaction,
+    payment_account: Account,
+    allocations: Sequence[AllocationInput],
+) -> dict[uuid.UUID, Account]:
+    """Check a payment's breakdown; return its loans by id.
+
+    Raises MortgageSplitError with the text to show the user. Writes nothing.
+    """
+    if payment.type != "debit" or payment_account.type == "loan" or payment.amount <= 0:
+        raise MortgageSplitError("Mortgage allocations require a debit from a non-loan account")
+    if payment.status != "posted":
+        raise MortgageSplitError("Mortgage allocations require a posted payment")
+    if payment.is_ignored:
+        raise MortgageSplitError("An ignored payment cannot have a mortgage breakdown")
+    if payment.category_id is not None and await session.scalar(
+        select(Category.is_ignored).where(Category.id == payment.category_id)
+    ):
+        raise MortgageSplitError(
+            "A payment in an ignored category cannot have a mortgage breakdown"
+        )
+    if payment.transfer_pair_id is not None:
+        raise MortgageSplitError("A transfer to another account cannot be a mortgage payment")
+    if payment.has_category_lines:
+        raise MortgageSplitError(
+            "Undo the split across categories before adding a mortgage breakdown"
+        )
+    for row in allocations:
+        if row.fee_amount > 0 and row.kind != "early_repayment":
+            raise MortgageSplitError("Only an early repayment can carry a fee")
+        if row.kind == "early_repayment" and row.early_effect is None:
+            raise MortgageSplitError(
+                "An early repayment needs to reduce the payment or the term"
+            )
+        if row.kind != "early_repayment" and row.early_effect is not None:
+            raise MortgageSplitError("Only an early repayment can have an effect on the loan")
+    total = sum(
+        (row.principal_amount + row.interest_amount + row.fee_amount for row in allocations),
+        Decimal("0.00"),
+    )
+    if total != payment.amount:
+        raise MortgageSplitError(
+            "Principal, interest and fee must add up to the payment amount"
+        )
+
+    ids = [row.loan_account_id for row in allocations]
+    result = await session.execute(
+        select(Account).where(
+            Account.id.in_(ids),
+            Account.workspace_id == workspace_id,
+            Account.type == "loan",
+        )
+    )
+    loans = {account.id: account for account in result.scalars().all()}
+    if len(loans) != len(ids):
+        raise MortgageSplitError("Every linked account must be a loan in this workspace")
+    if any(account.currency != payment.currency for account in loans.values()):
+        raise MortgageSplitError("Payment and loan parts must use the same currency")
+    return loans
+
+
+async def replace_allocations(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payment: Transaction,
+    payment_account: Account,
+    allocations: Sequence[AllocationInput],
+    commit: bool = True,
+) -> list[tuple[MortgagePaymentAllocation, Account]]:
+    """Check a payment's breakdown and replace whatever it had before.
+
+    The caller loads (and locks) the payment. Raises MortgageSplitError with the
+    text to show the user. With commit=False the caller owns the transaction.
+    The principal entries are stamped without fetching FX rates: a fetch
+    commits its session, which must not happen inside the caller's lock.
+    """
+    loans = await validate_allocations(
+        session,
+        workspace_id=workspace_id,
+        payment=payment,
+        payment_account=payment_account,
+        allocations=allocations,
+    )
+
+    await delete_allocations(session, payment.id, workspace_id)
+
+    allocation_rows: list[tuple[MortgagePaymentAllocation, Account]] = []
+    for item in allocations:
+        loan = loans[item.loan_account_id]
+        loan_tx_id = None
+        opening_date = await opening_balance_date(session, loan)
+        if posts_principal(loan, item.principal_amount, payment.date, opening_date):
+            loan_tx = await create_principal_entry(
+                session, loan, user_id, payment, item.principal_amount, allow_fetch=False
+            )
+            loan_tx_id = loan_tx.id
+        allocation = MortgagePaymentAllocation(
+            workspace_id=workspace_id,
+            payment_transaction_id=payment.id,
+            loan_account_id=loan.id,
+            principal_amount=item.principal_amount,
+            interest_amount=item.interest_amount,
+            kind=item.kind,
+            fee_amount=item.fee_amount,
+            early_effect=item.early_effect,
+            loan_transaction_id=loan_tx_id,
+        )
+        session.add(allocation)
+        allocation_rows.append((allocation, loan))
+
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
+    return allocation_rows
