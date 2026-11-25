@@ -1624,6 +1624,7 @@
     "estimatedHint": "Estimada pela média mensal da Euribor até você informar a taxa do seu banco",
     "rateToConfirm": "Informe a taxa da carta do seu banco para o reajuste de {{date}}",
     "enterRate": "Informar taxa",
+    "enterRateFor": "Informar a taxa do reajuste de {{date}}",
     "projectedHint": "Estimada a partir do último valor conhecido do indexador",
     "missingRates": "Aguardando os valores do indexador para os reajustes de: {{dates}}"
   },

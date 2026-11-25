@@ -242,7 +242,10 @@ describe('LoanScheduleCard variable rates', () => {
 
     const date = new Date('2024-04-15T00:00:00').toLocaleDateString('en-US')
     expect(await screen.findByText(t('loans.rateToConfirm', { date }))).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: t('loans.enterRate') }))
+    // Each button names its reset, so several are told apart by ear.
+    const button = screen.getByRole('button', { name: t('loans.enterRateFor', { date }) })
+    expect(button).toHaveTextContent(t('loans.enterRate'))
+    fireEvent.click(button)
     expect(onEnterRate).toHaveBeenCalledWith('2024-04-15')
   })
 
@@ -252,6 +255,6 @@ describe('LoanScheduleCard variable rates', () => {
 
     const date = new Date('2024-04-15T00:00:00').toLocaleDateString('en-US')
     await screen.findByText(t('loans.rateToConfirm', { date }))
-    expect(screen.queryByRole('button', { name: t('loans.enterRate') })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: t('loans.enterRateFor', { date }) })).not.toBeInTheDocument()
   })
 })

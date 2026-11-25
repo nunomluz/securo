@@ -3,18 +3,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TransactionDialog } from '@/components/transaction-dialog'
 import { accounts as accountsApi, assets, currencies, groups, mortgagePayments, payees } from '@/lib/api'
+import { formatCurrency } from '@/lib/format'
 import { renderWithProviders, t } from '@/test/utils'
 import type { Account, SuggestedPaymentSplit, Transaction } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }),
 }))
+const display = vi.hoisted(() => ({ locale: 'en-US' }))
 vi.mock('@/hooks/use-display-locale', () => ({
   useDateLocale: () => 'en-US',
-  useDisplayLocale: () => 'en-US',
+  useDisplayLocale: () => display.locale,
 }))
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  display.locale = 'en-US'
+})
 
 const payment = {
   id: 'tx-1',
@@ -130,6 +135,16 @@ describe('mortgage split filled in from the loan balance', () => {
     const { user } = render({ suggested: suggestion({ rate_confirmed: false }) })
     await open(user)
     expect(await screen.findByText(`${hint()} ${estimateNote()}`)).toBeInTheDocument()
+  })
+
+  it('writes the rate in the display locale', async () => {
+    display.locale = 'pt-PT'
+    const { user } = render()
+    await open(user)
+    const balance = formatCurrency(27428.57, 'USD', 'pt-PT')
+    // The matcher folds the currency's no-break spaces into plain ones.
+    const expected = t('transactions.mortgageBalanceFill', { balance, rate: '3,5' }).replace(/\s+/g, ' ')
+    expect(await screen.findByText(/Filled in from the loan/)).toHaveTextContent(expected)
   })
 
   it('does not ask until the editor is open', async () => {

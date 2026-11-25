@@ -1618,6 +1618,7 @@
     "estimatedHint": "在您填写银行告知的利率前，按当月 Euribor 平均值估算",
     "rateToConfirm": "请填写银行通知函中 {{date}} 重定价的利率",
     "enterRate": "填写利率",
+    "enterRateFor": "填写 {{date}} 重定价的利率",
     "projectedHint": "按最新已知的指数值估算",
     "missingRates": "以下重定价日期尚待指数值：{{dates}}"
   },

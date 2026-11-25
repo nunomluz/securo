@@ -1624,6 +1624,7 @@
     "estimatedHint": "Stimato dalla media mensile dell’Euribor finché non inserisci il tasso della tua banca",
     "rateToConfirm": "Inserisci il tasso indicato nella lettera della tua banca per la revisione del {{date}}",
     "enterRate": "Inserisci tasso",
+    "enterRateFor": "Inserisci il tasso della revisione del {{date}}",
     "projectedHint": "Stimato dall’ultimo valore noto dell’indice",
     "missingRates": "In attesa dei valori dell’indice per le revisioni del: {{dates}}"
   },

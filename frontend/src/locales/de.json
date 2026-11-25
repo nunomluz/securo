@@ -1619,6 +1619,7 @@
     "estimatedHint": "Geschätzt aus dem Euribor-Monatsdurchschnitt, bis Sie den Zins Ihrer Bank eintragen",
     "rateToConfirm": "Tragen Sie den Zins aus dem Schreiben Ihrer Bank für die Anpassung am {{date}} ein",
     "enterRate": "Zins eintragen",
+    "enterRateFor": "Zins für die Anpassung am {{date}} eintragen",
     "projectedHint": "Geschätzt aus dem letzten bekannten Indexwert",
     "missingRates": "Warte auf Indexwerte für die Anpassungen am: {{dates}}"
   },

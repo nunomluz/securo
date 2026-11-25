@@ -1704,6 +1704,7 @@
     "estimatedHint": "Odhad z měsíčního průměru Euriboru, dokud nezadáte sazbu od banky",
     "rateToConfirm": "Zadejte sazbu z dopisu od banky pro úpravu k {{date}}",
     "enterRate": "Zadat sazbu",
+    "enterRateFor": "Zadat sazbu pro úpravu k {{date}}",
     "projectedHint": "Odhad podle poslední známé hodnoty indexu",
     "missingRates": "Čekání na hodnoty indexu pro úpravy k: {{dates}}"
   },

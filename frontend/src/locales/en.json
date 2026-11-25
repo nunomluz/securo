@@ -1618,6 +1618,7 @@
     "estimatedHint": "Estimated from the month's Euribor average until you enter your bank's rate",
     "rateToConfirm": "Enter the rate from your bank's letter for the reset of {{date}}",
     "enterRate": "Enter rate",
+    "enterRateFor": "Enter the rate for the reset of {{date}}",
     "projectedHint": "Estimated from the latest known index value",
     "missingRates": "Waiting for index values for the resets on: {{dates}}"
   },

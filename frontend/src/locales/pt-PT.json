@@ -1623,6 +1623,7 @@
     "estimatedHint": "Estimada a partir da média mensal da Euribor até introduzir a taxa do seu banco",
     "rateToConfirm": "Introduza a taxa da carta do seu banco para a revisão de {{date}}",
     "enterRate": "Introduzir taxa",
+    "enterRateFor": "Introduzir a taxa da revisão de {{date}}",
     "projectedHint": "Estimada a partir do último valor conhecido do indexante",
     "missingRates": "À espera dos valores do indexante para as revisões de: {{dates}}"
   },

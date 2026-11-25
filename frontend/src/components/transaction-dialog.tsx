@@ -2627,7 +2627,7 @@ function MortgagePaymentEditor({
               <p className="text-xs text-muted-foreground">
                 {t('transactions.mortgageBalanceFill', {
                   balance: formatCurrency(Number(suggestion.split.balance), transaction.currency, displayLocale),
-                  rate: String(Number(suggestion.split.rate)),
+                  rate: new Intl.NumberFormat(displayLocale, { maximumFractionDigits: 6 }).format(Number(suggestion.split.rate)),
                 })}
                 {!suggestion.split.rate_confirmed && ' ' + t('transactions.mortgageRateEstimated')}
               </p>

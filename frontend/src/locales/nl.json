@@ -1620,6 +1620,7 @@
     "estimatedHint": "Geschat op basis van het maandgemiddelde van de Euribor tot je de rente van je bank invoert",
     "rateToConfirm": "Voer de rente uit de brief van je bank in voor de herziening van {{date}}",
     "enterRate": "Rente invoeren",
+    "enterRateFor": "Rente invoeren voor de herziening van {{date}}",
     "projectedHint": "Geschat op basis van de laatst bekende indexwaarde",
     "missingRates": "Wachten op indexwaarden voor de herzieningen op: {{dates}}"
   },

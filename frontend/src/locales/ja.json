@@ -1618,6 +1618,7 @@
     "estimatedHint": "銀行の金利を入力するまで、その月のユーリボー平均から推定しています",
     "rateToConfirm": "{{date}}の見直しについて、銀行の通知書に記載された金利を入力してください",
     "enterRate": "金利を入力",
+    "enterRateFor": "{{date}}の見直しの金利を入力",
     "projectedHint": "最後に判明している指標値からの推定",
     "missingRates": "次の見直し日の指標値を待っています：{{dates}}"
   },
