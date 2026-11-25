@@ -11,7 +11,7 @@ A loan with a Euribor period (ADR 0066) needs the published monthly values to co
 
 ## Decision
 
-`EURIBOR_SYNC_ENABLED` (off by default) turns on a daily job, also queued right after a loan gets a Euribor period, that fetches the monthly Euribor averages and stores them in `reference_rates` with `source="ecb"`. The job fetches only the tenors some loan period uses, from the earliest month a period needs (its start or reset anchor, minus its lookback). Off, no job is scheduled, nothing is imported, and `sync_euribor` returns without a request even if the task is enqueued by hand.
+`EURIBOR_SYNC_ENABLED` (off by default) turns on a daily job, also queued right after a loan gets a Euribor period, that fetches the monthly Euribor averages and stores them in `reference_rates` with `source="ecb"`. The job fetches only the tenors some loan period uses, from the earliest month a period can read: its start or reset anchor, stepped back by the period's stored lookback. A monthly-average period reads that far back; a fixing period reads the reset's own month, so for it the fetch only starts a little early. Off, no job is scheduled, nothing is imported, and `sync_euribor` returns without a request even if the task is enqueued by hand.
 
 The call, added to the list of ADR 0016:
 
