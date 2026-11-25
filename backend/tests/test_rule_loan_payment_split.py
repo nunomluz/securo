@@ -4,6 +4,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -25,9 +26,15 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.loan_terms import LoanContractPeriodsReplace
 from app.schemas.mortgage_payment import AllocationInput
+from app.schemas.recurring_transaction import RecurringTransactionCreate
 from app.schemas.transaction import ImportCategoryLine, TransactionImport
 from app.services import loan_terms_service, mortgage_service, rule_service
+from app.services.connection_service import sync_connection
 from app.services.import_service import import_transactions
+from app.services.recurring_transaction_service import (
+    create_recurring_transaction,
+    generate_pending,
+)
 
 FIRST = date(2024, 1, 1)
 PAID = date(2024, 5, 3)
@@ -798,3 +805,261 @@ async def test_a_split_the_service_refuses_is_skipped(
 
     assert payment.notes == "#mortgage"
     assert await _allocations(session, payment.id) == []
+
+
+# --- Recurring bills: placeholders and split bills --------------------------------
+
+
+async def _synced_checking(
+    session: AsyncSession, user: User, workspace: Workspace
+) -> tuple[uuid.UUID, uuid.UUID]:
+    connection = await _connection(session, user, workspace)
+    account = Account(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        connection_id=connection.id,
+        name="Synced current",
+        type="checking",
+        external_id="acc-ext-mortgage",
+        balance=Decimal("0"),
+        currency="EUR",
+    )
+    session.add(account)
+    await session.commit()
+    return connection.id, account.id
+
+
+async def _sync(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    connection_id: uuid.UUID,
+    *,
+    day: date = PAID,
+) -> None:
+    from app.providers.base import AccountData, TransactionData
+
+    provider = AsyncMock()
+    provider.refresh_credentials = AsyncMock(return_value={"token": "t"})
+    provider.get_accounts = AsyncMock(
+        return_value=[
+            AccountData(
+                external_id="acc-ext-mortgage",
+                name="Synced current",
+                type="checking",
+                balance=Decimal("0"),
+                currency="EUR",
+            )
+        ]
+    )
+    provider.get_transactions = AsyncMock(
+        return_value=[
+            TransactionData(
+                external_id="charge-1",
+                description=BANK_TEXT,
+                amount=Decimal("600.00"),
+                date=day,
+                type="debit",
+                status="posted",
+                currency="EUR",
+            )
+        ]
+    )
+    with (
+        patch("app.services.connection_service.get_provider", return_value=provider),
+        patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),
+        patch("app.services.connection_service.stamp_primary_amount", new=AsyncMock()),
+    ):
+        await sync_connection(session, connection_id, workspace.id, user.id)
+
+
+async def _import_charge(
+    session: AsyncSession, user: User, workspace: Workspace, account_id: uuid.UUID
+) -> None:
+    await import_transactions(
+        session,
+        workspace.id,
+        user.id,
+        account_id,
+        [
+            TransactionImport(
+                description=BANK_TEXT,
+                amount=Decimal("600.00"),
+                date=PAID,
+                type="debit",
+                currency="EUR",
+            )
+        ],
+        "csv",
+    )
+
+
+async def _bill(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    account_id: uuid.UUID,
+    *,
+    split: bool = False,
+) -> uuid.UUID:
+    lines = None
+    if split:
+        parts = []
+        for name, share in (("Housing", 70), ("Interest", 30)):
+            category = Category(
+                id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id, name=name
+            )
+            session.add(category)
+            parts.append({"category_id": str(category.id), "share_pct": share})
+        await session.commit()
+        lines = {"share_type": "percent", "lines": parts}
+    bill = await create_recurring_transaction(
+        session,
+        workspace.id,
+        user.id,
+        RecurringTransactionCreate.model_validate(
+            {
+                "description": "HOUSING BANK LOAN",
+                "amount": "600.00",
+                "currency": "EUR",
+                "type": "debit",
+                "frequency": "monthly",
+                "start_date": PAID,
+                "account_id": account_id,
+                "category_lines": lines,
+            }
+        ),
+    )
+    return bill.id
+
+
+async def _placeholder(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    account_id: uuid.UUID,
+    bill_id: uuid.UUID,
+) -> uuid.UUID:
+    # Inserted by hand, so no rule has run on it: only the fold can split it.
+    placeholder = Transaction(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        account_id=account_id,
+        description="HOUSING BANK LOAN",
+        amount=Decimal("600.00"),
+        currency="EUR",
+        date=PAID,
+        type="debit",
+        source="recurring",
+        status="pending",
+        recurring_transaction_id=bill_id,
+    )
+    session.add(placeholder)
+    await session.commit()
+    return placeholder.id
+
+
+async def _rows(session: AsyncSession, account_id: uuid.UUID) -> list[Transaction]:
+    result = await session.execute(
+        select(Transaction).where(
+            Transaction.account_id == account_id,
+            Transaction.source != "opening_balance",
+        )
+    )
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_a_synced_charge_folded_into_a_placeholder_is_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    connection_id, account_id = await _synced_checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    bill_id = await _bill(session, test_user, test_workspace, account_id)
+    placeholder_id = await _placeholder(session, test_user, test_workspace, account_id, bill_id)
+
+    await _sync(session, test_user, test_workspace, connection_id, day=date(2024, 5, 4))
+
+    (row,) = await _rows(session, account_id)
+    assert row.id == placeholder_id
+    assert (row.status, row.external_id) == ("posted", "charge-1")
+    assert [_figures(a) for a in await _allocations(session, placeholder_id)] == [SUGGESTED]
+
+
+@pytest.mark.asyncio
+async def test_an_imported_charge_folded_into_a_placeholder_is_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    account_id = checking.id
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    bill_id = await _bill(session, test_user, test_workspace, account_id)
+    placeholder_id = await _placeholder(session, test_user, test_workspace, account_id, bill_id)
+
+    await _import_charge(session, test_user, test_workspace, account_id)
+
+    (row,) = await _rows(session, account_id)
+    assert row.id == placeholder_id
+    assert row.status == "posted"
+    assert [_figures(a) for a in await _allocations(session, placeholder_id)] == [SUGGESTED]
+
+
+@pytest.mark.asyncio
+async def test_a_synced_charge_a_split_bill_claims_keeps_the_bills_parts(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    connection_id, account_id = await _synced_checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    bill_id = await _bill(session, test_user, test_workspace, account_id, split=True)
+
+    await _sync(session, test_user, test_workspace, connection_id, day=date(2024, 5, 4))
+
+    (row,) = await _rows(session, account_id)
+    assert row.recurring_transaction_id == bill_id
+    assert row.has_category_lines is True
+    assert await _allocations(session, row.id) == []
+
+
+@pytest.mark.asyncio
+async def test_an_imported_charge_a_split_bill_claims_keeps_the_bills_parts(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    account_id = checking.id
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    bill_id = await _bill(session, test_user, test_workspace, account_id, split=True)
+
+    await _import_charge(session, test_user, test_workspace, account_id)
+
+    (row,) = await _rows(session, account_id)
+    assert row.recurring_transaction_id == bill_id
+    assert row.has_category_lines is True
+    assert await _allocations(session, row.id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_split_placeholder_keeps_its_parts_when_the_charge_is_folded_in(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    connection_id, account_id = await _synced_checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    await _bill(session, test_user, test_workspace, account_id, split=True)
+    # Generated pending on a synced account, with the bill's parts.
+    assert await generate_pending(session, test_user.id, up_to=PAID) == 1
+    (placeholder,) = await _rows(session, account_id)
+    placeholder_id = placeholder.id
+    assert (placeholder.status, placeholder.has_category_lines) == ("pending", True)
+
+    await _sync(session, test_user, test_workspace, connection_id, day=date(2024, 5, 4))
+
+    (row,) = await _rows(session, account_id)
+    assert row.id == placeholder_id
+    assert (row.status, row.has_category_lines) == ("posted", True)
+    assert await _allocations(session, placeholder_id) == []

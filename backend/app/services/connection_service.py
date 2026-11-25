@@ -91,9 +91,10 @@ from app.services.rule_service import (
     apply_rules_to_settled_transaction,
     apply_rules_to_transaction,
     description_is_manual,
-    preview_rules_for_transaction,
+    preview_rules_and_loan,
     read_description_is_manual,
     rule_payee_ids,
+    split_loan_payment,
 )
 from app.services.card_mirror_service import ignore_mirrored_card_charges
 from app.services.transfer_detection_service import detect_transfer_pairs
@@ -2672,6 +2673,10 @@ async def _run_first_import(
             await apply_rules_to_transaction(
                 session, user_id, transaction,
                 skip_category_rules=split_source is not None,
+                # A split bill's parts win over a mortgage split (ADR 0069).
+                split_loan_payments=not category_line_service.bill_split_claims(
+                    recurring_link_for_split
+                ),
             )
             if recurring_link_for_split is not None:
                 # A split bill hands its parts to the charge it claims.
@@ -5652,7 +5657,7 @@ async def _sync_connection(
                 )
                 if split_source is not None:
                     category_line_service.copy_lines_to(transaction, split_source.category_lines)
-                preview = await preview_rules_for_transaction(
+                preview, rule_loan_id = await preview_rules_and_loan(
                     session, user_id, transaction
                 )
 
@@ -5742,6 +5747,13 @@ async def _sync_connection(
                     )
                     if preview.is_ignored:
                         placeholder.is_ignored = True
+                    if rule_loan_id is not None:
+                        # The placeholder now stands for the charge; a pending
+                        # one splits when it posts, and a split across
+                        # categories it already has wins (ADR 0069).
+                        await split_loan_payment(
+                            session, user_id, placeholder, rule_loan_id
+                        )
                     merged_count += 1
                     continue
 
@@ -5771,6 +5783,10 @@ async def _sync_connection(
                 await apply_rules_to_transaction(
                     session, user_id, transaction,
                     skip_category_rules=split_source is not None,
+                    # A split bill's parts win over a mortgage split (ADR 0069).
+                    split_loan_payments=not category_line_service.bill_split_claims(
+                        recurring_link_for_split
+                    ),
                 )
                 if recurring_link_for_split is not None:
                     # A split bill hands its parts to the charge it claims.

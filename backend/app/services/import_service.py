@@ -39,7 +39,8 @@ from app.services.rule_engine import apply_rule_actions, evaluate_conditions, me
 from app.services.rule_service import (
     apply_rules_to_transaction,
     load_workspace_rules,
-    preview_rules_for_transaction,
+    preview_rules_and_loan,
+    split_loan_payment,
 )
 from app.services.fx_rate_service import stamp_account_amount, stamp_primary_amount
 from app.services.payee_service import get_or_create_payee
@@ -1495,7 +1496,7 @@ async def import_transactions(
             notes=getattr(txn_data, "notes", None),
         )
         apply_effective_date(incoming, account)
-        preview = await preview_rules_for_transaction(
+        preview, rule_loan_id = await preview_rules_and_loan(
             session,
             user_id,
             incoming,
@@ -1599,6 +1600,10 @@ async def import_transactions(
             placeholder.notes = merge_notes(placeholder.notes, preview.notes)
             if preview.is_ignored:
                 placeholder.is_ignored = True
+            if rule_loan_id is not None:
+                # The placeholder now stands for the posted charge; a split
+                # across categories it already has wins (ADR 0069).
+                await split_loan_payment(session, user_id, placeholder, rule_loan_id)
             imported += 1
             continue
 
@@ -1639,11 +1644,13 @@ async def import_transactions(
             user_id,
             incoming,
             # A split brought back from an export keeps its categories; rules
-            # never categorize a split row, nor split it as a mortgage payment,
-            # which would leave no room for its categories below.
+            # never categorize a split row. Nor do they split it as a mortgage
+            # payment, which would leave no room for its categories below, and
+            # the same goes for a split bill's parts (ADR 0069).
             skip_category_rules=txn_data.force_uncategorized or split_payload is not None,
             workspace_rules=workspace_rules,
-            split_loan_payments=split_payload is None,
+            split_loan_payments=split_payload is None
+            and not category_line_service.bill_split_claims(recurring_link),
         )
         if split_payload is not None:
             try:

@@ -783,7 +783,7 @@ async def preview_rules_for_transaction(
     workspace_rules: "WorkspaceRules | None" = None,
 ) -> Transaction:
     """Apply active rules to a detached preview and return it without persistence."""
-    preview, _ = await _preview_rules(
+    preview, _ = await preview_rules_and_loan(
         session,
         user_id,
         transaction,
@@ -795,7 +795,7 @@ async def preview_rules_for_transaction(
     return preview
 
 
-async def _preview_rules(
+async def preview_rules_and_loan(
     session: AsyncSession,
     user_id: uuid.UUID,
     transaction: Transaction,
@@ -803,11 +803,14 @@ async def _preview_rules(
     *,
     skip_description: bool = False,
     skip_payee: bool = False,
+    workspace_rules: "WorkspaceRules | None" = None,
 ) -> tuple[Transaction, Optional[uuid.UUID]]:
     """The detached preview, and the loan the rules would split it against.
 
-    A preview never writes, so it never splits a payment: the caller that
-    copies the preview onto a real row decides whether to split it.
+    A preview never writes, so it never splits a payment: a caller that
+    copies the preview onto a real row (a pending row that posted, a charge
+    folded into a recurring placeholder) passes the loan to
+    `split_loan_payment` once the row holds its final values.
     """
     preview = _rule_preview(transaction)
     loan_id = await _run_rules(
@@ -817,6 +820,7 @@ async def _preview_rules(
         skip_category_rules,
         skip_description=skip_description,
         skip_payee=skip_payee,
+        workspace_rules=workspace_rules,
     )
     return preview, loan_id
 
@@ -894,7 +898,7 @@ async def apply_rules_to_settled_transaction(
     )
     if transaction.is_ignored:
         return
-    preview, loan_id = await _preview_rules(
+    preview, loan_id = await preview_rules_and_loan(
         session,
         user_id,
         transaction,
@@ -915,7 +919,7 @@ async def apply_rules_to_settled_transaction(
     transaction.is_ignored = preview.is_ignored
     # The pending row was never split; now that it posted, it may be.
     if loan_id is not None:
-        await _split_loan_payment(session, user_id, transaction, loan_id)
+        await split_loan_payment(session, user_id, transaction, loan_id)
 
 
 def rule_payee_ids(rules: Iterable[Rule]) -> set[uuid.UUID]:
@@ -1041,7 +1045,7 @@ async def apply_rules_to_transaction(
         workspace_rules=workspace_rules,
     )
     if split_loan_payments and loan_id is not None:
-        await _split_loan_payment(session, user_id, transaction, loan_id)
+        await split_loan_payment(session, user_id, transaction, loan_id)
 
 
 async def _run_rules(
@@ -1124,7 +1128,7 @@ def split_loan_target(actions: Iterable) -> Optional[uuid.UUID]:
     return None
 
 
-async def _split_loan_payment(
+async def split_loan_payment(
     session: AsyncSession,
     user_id: uuid.UUID,
     transaction: Transaction,
@@ -1206,7 +1210,7 @@ async def _split_loan_payments_in_date_order(
     """
     split: set[uuid.UUID] = set()
     for tx, loan_id in sorted(candidates, key=lambda item: item[0].date):
-        if await _split_loan_payment(session, tx.user_id, tx, loan_id):
+        if await split_loan_payment(session, tx.user_id, tx, loan_id):
             split.add(tx.id)
     return split
 
