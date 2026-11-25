@@ -1688,6 +1688,13 @@
     "perMonth": "měsíčně",
     "perYear": "ročně",
     "projectedMarker": "odh.",
+    "indexMethod": "Jak se sazba stanoví",
+    "indexMethodAverage": "Měsíční průměr předchozího měsíce",
+    "indexMethodFixing": "Fixing v den úpravy",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Odhad: fixing Euriboru pro tuto úpravu ještě nebyl zveřejněn",
+    "rateToConfirm": "Zadejte sazbu z dopisu od banky pro úpravu k {{date}}",
+    "enterRate": "Zadat sazbu",
     "projectedHint": "Odhad podle poslední známé hodnoty indexu",
     "missingRates": "Čekání na hodnoty indexu pro úpravy k: {{dates}}"
   },

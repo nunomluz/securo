@@ -2889,6 +2889,8 @@ export interface LoanInstallment {
   rate_period?: LoanRatePeriod | null
   /** True when the rate is a projection from the last known index value. */
   projected_rate?: boolean
+  /** True when the index value is an estimate (the fixing day or month is not published yet). */
+  rate_estimated?: boolean
 }
 
 /** The lender's balance on a date, sent to bring a loan's ledger in line. */
@@ -2930,9 +2932,12 @@ export interface LoanSchedule {
   next_reset_date?: string | null
   /** Reset dates with no index value yet; the schedule is not configured while any remain. */
   missing_rates?: string[]
+  /** ISO dates of resets whose rate should be confirmed with the lender; an override on that date replaces the estimate. */
+  rates_to_confirm?: string[]
 }
 
 export type LoanRateType = 'fixed' | 'indexed'
+export type LoanIndexMethod = 'monthly_average' | 'fixing'
 export type LoanIndexCode = 'EURIBOR_1M' | 'EURIBOR_3M' | 'EURIBOR_6M' | 'EURIBOR_12M' | 'CUSTOM'
 
 /**
@@ -2947,6 +2952,8 @@ export interface LoanContractPeriod {
   fixed_rate?: number | string | null
   rate_period?: LoanRatePeriod | null
   index_code?: LoanIndexCode | null
+  /** Euribor periods only: how the index value is read; null on fixed and custom periods. */
+  index_method?: LoanIndexMethod | null
   spread?: number | string | null
   reset_months?: number | null
   lookback_months?: number

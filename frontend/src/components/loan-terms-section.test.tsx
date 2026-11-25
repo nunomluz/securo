@@ -177,4 +177,66 @@ describe('LoanTermsSection', () => {
     expect(screen.getByRole('button', { name: t('loans.addOverride') })).toBeDisabled()
     expect(replaceLoanRateOverrides).not.toHaveBeenCalled()
   })
+
+  it('a Euribor period defaults to the monthly average and can switch to the fixing', async () => {
+    loanPeriods.mockResolvedValue([fixed])
+    renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    const add = await screen.findByRole('button', { name: t('loans.addPeriod') })
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(t('loans.periodStart')), { target: { value: '2025-06-01' } })
+    fireEvent.change(within(dialog).getByLabelText(t('loans.rateType')), { target: { value: 'indexed' } })
+    const method = within(dialog).getByLabelText(t('loans.indexMethod'))
+    expect(method).toHaveValue('monthly_average')
+    expect(within(dialog).getByLabelText(t('loans.lookback'))).toBeInTheDocument()
+
+    fireEvent.change(method, { target: { value: 'fixing' } })
+    expect(within(dialog).queryByLabelText(t('loans.lookback'))).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.save') }))
+
+    await waitFor(() => expect(replaceLoanPeriods).toHaveBeenCalledTimes(1))
+    expect(replaceLoanPeriods.mock.calls[0][1][1]).toMatchObject({ rate_type: 'indexed', index_method: 'fixing' })
+  })
+
+  it('keeps a saved fixing period on the fixing when it is edited', async () => {
+    loanPeriods.mockResolvedValue([{ ...indexed, index_method: 'fixing' }])
+    renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: t('loans.editPeriod') }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText(t('loans.indexMethod'))).toHaveValue('fixing')
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.save') }))
+
+    await waitFor(() => expect(replaceLoanPeriods).toHaveBeenCalledTimes(1))
+    expect(replaceLoanPeriods.mock.calls[0][1][0]).toMatchObject({ index_method: 'fixing' })
+  })
+
+  it('sends no index method for fixed and custom periods', async () => {
+    loanPeriods.mockResolvedValue([{ ...indexed, index_method: 'fixing' }, { ...fixed, start_date: '2026-01-01' }])
+    renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    // The stored fixing period moves to a custom index: the method goes with it.
+    fireEvent.click((await screen.findAllByRole('button', { name: t('loans.editPeriod') }))[0])
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(t('loans.indexCode')), { target: { value: 'CUSTOM' } })
+    expect(within(dialog).queryByLabelText(t('loans.indexMethod'))).not.toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText(t('loans.resetMonths')), { target: { value: '3' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.save') }))
+
+    await waitFor(() => expect(replaceLoanPeriods).toHaveBeenCalledTimes(1))
+    const periods = replaceLoanPeriods.mock.calls[0][1]
+    expect(periods[0]).toMatchObject({ index_code: 'CUSTOM', index_method: null })
+    expect(periods[1]).toMatchObject({ rate_type: 'fixed', index_method: null })
+  })
+
+  it('opens the rate entry on a date asked for from the schedule', async () => {
+    const { rerender } = renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+    await screen.findByText(t('loans.overridesTitle'))
+    expect(screen.getByLabelText(t('loans.overrideDate'))).toHaveValue('')
+
+    rerender(<LoanTermsSection accountId="loan" currency="EUR" enterRateFor={{ date: '2024-04-15', nonce: 1 }} />)
+    await waitFor(() => expect(screen.getByLabelText(t('loans.overrideDate'))).toHaveValue('2024-04-15'))
+  })
 })

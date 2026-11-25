@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Pencil, Trash2 } from 'lucide-react'
@@ -11,7 +11,14 @@ import { Label } from '@/components/ui/label'
 import { useWorkspace } from '@/contexts/workspace-context'
 import { accounts } from '@/lib/api'
 import { extractApiError } from '@/lib/api-errors'
-import type { LoanAmortization, LoanContractPeriod, LoanIndexCode, LoanRateOverride, LoanRatePeriod } from '@/types'
+import type {
+  LoanAmortization,
+  LoanContractPeriod,
+  LoanIndexCode,
+  LoanIndexMethod,
+  LoanRateOverride,
+  LoanRatePeriod,
+} from '@/types'
 
 const INDEX_CODES: LoanIndexCode[] = ['EURIBOR_1M', 'EURIBOR_3M', 'EURIBOR_6M', 'EURIBOR_12M', 'CUSTOM']
 // A Euribor period without reset_months resets at its tenor.
@@ -49,6 +56,7 @@ function normalizePeriod(period: LoanContractPeriod): LoanContractPeriod {
     fixed_rate: toNumber(period.fixed_rate),
     rate_period: period.rate_period ?? null,
     index_code: period.index_code ?? null,
+    index_method: period.index_method ?? null,
     spread: toNumber(period.spread),
     reset_months: period.reset_months ?? null,
     lookback_months: period.lookback_months ?? 1,
@@ -65,6 +73,7 @@ interface PeriodForm {
   fixed_rate: string
   rate_period: LoanRatePeriod
   index_code: LoanIndexCode
+  index_method: LoanIndexMethod
   spread: string
   reset_months: string
   lookback_months: string
@@ -81,6 +90,7 @@ function formFrom(period: LoanContractPeriod | null): PeriodForm {
     fixed_rate: String(toNumber(period?.fixed_rate) ?? ''),
     rate_period: period?.rate_period ?? 'yearly_nominal',
     index_code: period?.index_code ?? 'EURIBOR_3M',
+    index_method: period?.index_method ?? 'monthly_average',
     spread: String(toNumber(period?.spread) ?? ''),
     reset_months: period?.reset_months != null ? String(period.reset_months) : '',
     lookback_months: String(period?.lookback_months ?? 1),
@@ -103,10 +113,19 @@ function periodFrom(form: PeriodForm): LoanContractPeriod | null {
   if (form.rate_type === 'fixed') {
     const rate = form.fixed_rate.trim() === '' ? NaN : Number(form.fixed_rate)
     if (!Number.isFinite(rate) || rate < 0) return null
-    return { ...base, rate_type: 'fixed', fixed_rate: rate, rate_period: form.rate_period, reset_anchor_date: null }
+    return {
+      ...base,
+      rate_type: 'fixed',
+      fixed_rate: rate,
+      rate_period: form.rate_period,
+      index_method: null,
+      reset_anchor_date: null,
+    }
   }
   const spread = form.spread.trim() === '' ? 0 : Number(form.spread)
-  const lookback = Number(form.lookback_months)
+  // A fixing reads the reset day's value, so the lookback does not apply.
+  const fixing = form.index_method === 'fixing' && form.index_code !== 'CUSTOM'
+  const lookback = fixing ? 1 : Number(form.lookback_months)
   const resetMonths = form.reset_months.trim() === '' ? null : Number(form.reset_months)
   if (!Number.isFinite(spread) || !Number.isInteger(lookback) || lookback < 0) return null
   if (resetMonths !== null && (!Number.isInteger(resetMonths) || resetMonths < 1)) return null
@@ -116,6 +135,8 @@ function periodFrom(form: PeriodForm): LoanContractPeriod | null {
     ...base,
     rate_type: 'indexed',
     index_code: form.index_code,
+    // Only a Euribor index has a method; a custom one is typed in by hand.
+    index_method: form.index_code === 'CUSTOM' ? null : form.index_method,
     spread,
     reset_months: resetMonths,
     lookback_months: lookback,
@@ -139,6 +160,7 @@ function PeriodDialog({
   const [form, setForm] = useState<PeriodForm>(() => formFrom(initial))
   const set = <K extends keyof PeriodForm>(key: K, value: PeriodForm[K]) => setForm((f) => ({ ...f, [key]: value }))
   const period = periodFrom(form)
+  const usesFixing = form.index_method === 'fixing' && form.index_code !== 'CUSTOM'
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -236,6 +258,20 @@ function PeriodDialog({
                   />
                 </div>
               </div>
+              {form.index_code !== 'CUSTOM' && (
+                <div className="space-y-1">
+                  <Label htmlFor="loan-period-method">{t('loans.indexMethod')}</Label>
+                  <select
+                    id="loan-period-method"
+                    className={selectClass}
+                    value={form.index_method}
+                    onChange={(e) => set('index_method', e.target.value as LoanIndexMethod)}
+                  >
+                    <option value="monthly_average">{t('loans.indexMethodAverage')}</option>
+                    <option value="fixing">{t('loans.indexMethodFixing')}</option>
+                  </select>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label htmlFor="loan-period-reset">{t('loans.resetMonths')}</Label>
@@ -249,18 +285,20 @@ function PeriodDialog({
                     required={form.index_code === 'CUSTOM'}
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="loan-period-lookback">{t('loans.lookback')}</Label>
-                  <Input
-                    id="loan-period-lookback"
-                    type="number"
-                    step="1"
-                    min="0"
-                    max="12"
-                    value={form.lookback_months}
-                    onChange={(e) => set('lookback_months', e.target.value)}
-                  />
-                </div>
+                {!usesFixing && (
+                  <div className="space-y-1">
+                    <Label htmlFor="loan-period-lookback">{t('loans.lookback')}</Label>
+                    <Input
+                      id="loan-period-lookback"
+                      type="number"
+                      step="1"
+                      min="0"
+                      max="12"
+                      value={form.lookback_months}
+                      onChange={(e) => set('lookback_months', e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
               <p className="text-xs text-muted-foreground">{t('loans.resetMonthsHint')}</p>
               <label className="flex items-center gap-2 text-sm">
@@ -346,13 +384,36 @@ function NotLoaded({ failed, onRetry }: { failed: boolean; onRetry: () => void }
  * indexed to Euribor) and the rates the lender actually charged, which win
  * over the computed ones. Saving either list recomputes the schedule.
  */
-export function LoanTermsSection({ accountId, dateLocale }: { accountId: string; currency: string; dateLocale?: string }) {
+export function LoanTermsSection({
+  accountId,
+  dateLocale,
+  enterRateFor,
+}: {
+  accountId: string
+  currency: string
+  dateLocale?: string
+  /** Asks for the rate entry to open on a reset date; `nonce` makes the same date ask again. */
+  enterRateFor?: { date: string; nonce: number } | null
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { canWrite } = useWorkspace()
   const [editing, setEditing] = useState<{ index: number | null } | null>(null)
   const [overrideDate, setOverrideDate] = useState('')
   const [overrideRate, setOverrideRate] = useState('')
+  const [handledRequest, setHandledRequest] = useState<number | null>(null)
+  const overrideRateRef = useRef<HTMLInputElement>(null)
+  // A request from the schedule card fills the date once, then the rate is up to the person.
+  if (enterRateFor && enterRateFor.nonce !== handledRequest) {
+    setHandledRequest(enterRateFor.nonce)
+    setOverrideDate(enterRateFor.date)
+  }
+  const requestNonce = enterRateFor?.nonce
+  useEffect(() => {
+    if (requestNonce === undefined) return
+    overrideRateRef.current?.focus()
+    overrideRateRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [requestNonce])
 
   const periodsKey = ['accounts', accountId, 'loan-periods']
   const overridesKey = ['accounts', accountId, 'loan-rate-overrides']
@@ -545,6 +606,7 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
               <Label htmlFor="loan-override-rate">{t('loans.overrideRate')}</Label>
               <Input
                 id="loan-override-rate"
+                ref={overrideRateRef}
                 type="number"
                 step="any"
                 value={overrideRate}

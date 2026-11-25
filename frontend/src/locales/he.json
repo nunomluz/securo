@@ -1617,6 +1617,13 @@
     "perMonth": "לחודש",
     "perYear": "לשנה",
     "projectedMarker": "הערכה",
+    "indexMethod": "כיצד הריבית נקבעת",
+    "indexMethodAverage": "ממוצע חודשי של החודש הקודם",
+    "indexMethodFixing": "קיבוע (fixing) בתאריך העדכון",
+    "estimatedMarker": "≈",
+    "estimatedHint": "אומדן: קיבוע היוריבור לעדכון זה טרם פורסם",
+    "rateToConfirm": "הזינו את הריבית ממכתב הבנק עבור העדכון בתאריך {{date}}",
+    "enterRate": "הזנת ריבית",
     "projectedHint": "מוערך לפי ערך המדד הידוע האחרון",
     "missingRates": "ממתין לערכי המדד לעדכונים בתאריכים: {{dates}}"
   },

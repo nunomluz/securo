@@ -1604,6 +1604,13 @@
     "perMonth": "per maand",
     "perYear": "per jaar",
     "projectedMarker": "gesch.",
+    "indexMethod": "Hoe de rente wordt bepaald",
+    "indexMethodAverage": "Maandgemiddelde van de vorige maand",
+    "indexMethodFixing": "Fixing op de herzieningsdatum",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Geschat: de Euribor-fixing voor deze herziening is nog niet gepubliceerd",
+    "rateToConfirm": "Voer de rente uit de brief van je bank in voor de herziening van {{date}}",
+    "enterRate": "Rente invoeren",
     "projectedHint": "Geschat op basis van de laatst bekende indexwaarde",
     "missingRates": "Wachten op indexwaarden voor de herzieningen op: {{dates}}"
   },

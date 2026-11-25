@@ -1608,6 +1608,13 @@
     "perMonth": "al mese",
     "perYear": "all’anno",
     "projectedMarker": "stim.",
+    "indexMethod": "Come viene fissato il tasso",
+    "indexMethodAverage": "Media mensile del mese precedente",
+    "indexMethodFixing": "Fixing alla data di revisione",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Stimato: il fixing dell’Euribor per questa revisione non è ancora stato pubblicato",
+    "rateToConfirm": "Inserisci il tasso indicato nella lettera della tua banca per la revisione del {{date}}",
+    "enterRate": "Inserisci tasso",
     "projectedHint": "Stimato dall’ultimo valore noto dell’indice",
     "missingRates": "In attesa dei valori dell’indice per le revisioni del: {{dates}}"
   },

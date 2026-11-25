@@ -28,7 +28,7 @@ import {
 import { DatePickerInput } from '@/components/ui/date-picker-input'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { Account, BankConnection, InstalledPlugin, LoanAmortization, LoanContractPeriod, LoanIndexCode, LoanRatePeriod, PluginConnection } from '@/types'
+import type { Account, BankConnection, InstalledPlugin, LoanAmortization, LoanContractPeriod, LoanIndexCode, LoanIndexMethod, LoanRatePeriod, PluginConnection } from '@/types'
 import { RefreshCw, TriangleAlert, Unlink, Settings } from 'lucide-react'
 import { AccountIcon, ConnectionLogo } from '@/components/account-icon'
 import { getAccountTypeConfig } from '@/lib/account-type-config'
@@ -922,7 +922,13 @@ const EURIBOR_TENORS: EuriborTenor[] = ['EURIBOR_1M', 'EURIBOR_3M', 'EURIBOR_6M'
 // The Euribor shape a loan's saved periods have, when the dialog can edit it:
 // one indexed period on a plain tenor with nothing else set. A renegotiated or
 // overridden history is edited on the loan page.
-type RateShape = { rateType: LoanRateType; tenor: EuriborTenor; spread: string; variableFrom: string }
+type RateShape = {
+  rateType: LoanRateType
+  tenor: EuriborTenor
+  spread: string
+  variableFrom: string
+  indexMethod: LoanIndexMethod
+}
 
 function simpleRateShape(periods: LoanContractPeriod[], account: Account): RateShape | 'managed' | null {
   if (periods.length === 0) return null
@@ -940,7 +946,11 @@ function simpleRateShape(periods: LoanContractPeriod[], account: Account): RateS
     period.amortization == null
   const first = account.loan_first_payment_date
   if (!plain || !first) return 'managed'
-  const base = { tenor: period.index_code as EuriborTenor, spread: String(Number(period.spread)) }
+  const base = {
+    tenor: period.index_code as EuriborTenor,
+    spread: String(Number(period.spread)),
+    indexMethod: period.index_method === 'fixing' ? ('fixing' as const) : ('monthly_average' as const),
+  }
   if (period.start_date === first && account.loan_interest_rate == null) {
     return { ...base, rateType: 'euribor', variableFrom: '' }
   }
@@ -1059,6 +1069,7 @@ export function AccountDialog({
   const [tenor, setTenor] = useState<EuriborTenor>('EURIBOR_12M')
   const [spread, setSpread] = useState('')
   const [variableFrom, setVariableFrom] = useState('')
+  const [indexMethod, setIndexMethod] = useState<LoanIndexMethod>('monthly_average')
   // The account whose saved periods already filled the rate fields.
   const [seededFor, setSeededFor] = useState<string | null>(null)
   const editsLoan = !!account && account.type === 'loan'
@@ -1087,6 +1098,7 @@ export function AccountDialog({
     setTenor(savedShape.tenor)
     setSpread(savedShape.spread)
     setVariableFrom(savedShape.variableFrom)
+    setIndexMethod(savedShape.indexMethod)
   }
   const ratesManaged = savedShape === 'managed'
   const spreadValue = spread.trim() === '' ? NaN : Number(spread)
@@ -1128,6 +1140,7 @@ export function AccountDialog({
     setTenor('EURIBOR_12M')
     setSpread('')
     setVariableFrom('')
+    setIndexMethod('monthly_average')
     setSeededFor(null)
   }
   // A changed balance defaults to today in the workspace, once its timezone is known.
@@ -1177,10 +1190,18 @@ export function AccountDialog({
               } else {
                 const start = ratePeriodsStart
                 const unchanged = saved && saved.rateType === rateType && saved.tenor === tenor
+                  && saved.indexMethod === indexMethod
                   && Number(saved.spread) === spreadValue
                   && (rateType === 'mixed' ? saved.variableFrom === variableFrom : account?.loan_first_payment_date === start)
                 if (!unchanged) {
-                  ratePeriods = [{ start_date: start, rate_type: 'indexed', index_code: tenor, spread: spreadValue }]
+                  ratePeriods = [{
+                    start_date: start,
+                    rate_type: 'indexed',
+                    index_code: tenor,
+                    spread: spreadValue,
+                    // The backend reads a missing method as the monthly average.
+                    ...(indexMethod === 'fixing' && { index_method: 'fixing' as const }),
+                  }]
                 }
               }
             }
@@ -1413,6 +1434,18 @@ export function AccountDialog({
                       <div className="space-y-1">
                         <Label htmlFor="loan-euribor-spread">{t('loans.spread')}</Label>
                         <Input id="loan-euribor-spread" type="number" step="0.01" min="-100" max="100" value={spread} onChange={(e) => setSpread(e.target.value)} />
+                      </div>
+                      <div className="space-y-1 col-span-2">
+                        <Label htmlFor="loan-euribor-method">{t('loans.indexMethod')}</Label>
+                        <select
+                          id="loan-euribor-method"
+                          className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                          value={indexMethod}
+                          onChange={(e) => setIndexMethod(e.target.value as LoanIndexMethod)}
+                        >
+                          <option value="monthly_average">{t('loans.indexMethodAverage')}</option>
+                          <option value="fixing">{t('loans.indexMethodFixing')}</option>
+                        </select>
                       </div>
                     </>
                   )}

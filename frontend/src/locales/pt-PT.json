@@ -1607,6 +1607,13 @@
     "perMonth": "por mês",
     "perYear": "por ano",
     "projectedMarker": "est.",
+    "indexMethod": "Como a taxa é definida",
+    "indexMethodAverage": "Média mensal do mês anterior",
+    "indexMethodFixing": "Fixing na data de revisão",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Estimada: o fixing da Euribor desta revisão ainda não foi publicado",
+    "rateToConfirm": "Introduza a taxa da carta do seu banco para a revisão de {{date}}",
+    "enterRate": "Introduzir taxa",
     "projectedHint": "Estimada a partir do último valor conhecido do indexante",
     "missingRates": "À espera dos valores do indexante para as revisões de: {{dates}}"
   },

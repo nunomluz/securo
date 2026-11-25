@@ -51,12 +51,15 @@ export function LoanScheduleCard({
   dateLocale,
   mask,
   canWrite = false,
+  onEnterRate,
 }: {
   accountId: string
   locale: string
   dateLocale: string
   mask: (value: string) => string
   canWrite?: boolean
+  /** Opens the rate entry on a reset date; without it the notice has no button. */
+  onEnterRate?: (date: string) => void
 }) {
   const { t } = useTranslation()
   const [showSchedule, setShowSchedule] = useState(false)
@@ -107,7 +110,7 @@ export function LoanScheduleCard({
 
   const missingRates = data.missing_rates ?? []
   // The schedule only says a rate follows an index through its projections and its gaps.
-  const hasIndexedRate = missingRates.length > 0 || data.installments.some((row) => row.projected_rate)
+  const hasIndexedRate = missingRates.length > 0 || data.installments.some((row) => row.projected_rate || row.rate_estimated)
   if (!data.configured) {
     return (
       <div className="bg-card rounded-xl border border-border shadow-sm p-5 space-y-2 mb-6">
@@ -136,6 +139,7 @@ export function LoanScheduleCard({
         : t('loans.behind', { amount: money(-aheadBy) })
   const statusTone = data.paid_off ? 'good' : behind ? 'bad' : aheadBy > 0 ? 'good' : 'neutral'
 
+  const ratesToConfirm = data.rates_to_confirm ?? []
   const hasRates = data.installments.some((row) => row.rate != null)
   const ratePeriodLabel = (period: string | null | undefined) =>
     period === 'monthly' ? t('loans.perMonth') : t('loans.perYear')
@@ -235,6 +239,24 @@ export function LoanScheduleCard({
           )}
         </div>
       )}
+      {ratesToConfirm.length > 0 && (
+        <ul className="space-y-1 px-5 pb-4">
+          {ratesToConfirm.map((date) => (
+            <li key={date} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span>{t('loans.rateToConfirm', { date: day(date) })}</span>
+              {canWrite && onEnterRate && (
+                <button
+                  type="button"
+                  className="font-medium text-primary hover:underline"
+                  onClick={() => onEnterRate(date)}
+                >
+                  {t('loans.enterRate')}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="border-t border-border px-5 py-2">
         <button
           type="button"
@@ -272,6 +294,11 @@ export function LoanScheduleCard({
                   {hasRates && (
                     <td className="px-2 py-2 text-end">
                       {row.rate != null ? rateText(row.rate) + '% ' + ratePeriodLabel(row.rate_period) : '—'}
+                      {row.rate_estimated && (
+                        <span className="ms-1 text-muted-foreground" title={t('loans.estimatedHint')}>
+                          {t('loans.estimatedMarker')}
+                        </span>
+                      )}
                       {row.projected_rate && (
                         <span className="ms-1 text-muted-foreground" title={t('loans.projectedHint')}>
                           {t('loans.projectedMarker')}
