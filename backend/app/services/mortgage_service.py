@@ -1,6 +1,7 @@
 import uuid
+from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional, Sequence
 
 from sqlalchemy import delete, select, update
@@ -14,8 +15,13 @@ from app.models.mortgage_payment_allocation import (
 )
 from app.models.transaction import Transaction
 from app.schemas.mortgage_payment import AllocationInput
+from app.services import loan_schedule
 from app.services.credit_card_service import apply_effective_date
 from app.services.fx_rate_service import stamp_primary_amount
+
+# A payment is an instalment's when it falls this close to the due date.
+INSTALMENT_MATCH_DAYS = 20
+_CENT = Decimal("0.01")
 
 
 class MortgageSplitError(ValueError):
@@ -288,3 +294,69 @@ async def replace_allocations(
     else:
         await session.flush()
     return allocation_rows
+
+
+@dataclass(frozen=True)
+class SuggestedSplit:
+    """A month of interest on what the ledger says is owed; the rest is principal."""
+
+    principal: Decimal
+    interest: Decimal
+    # The rate of the matched instalment, as the contract quotes it.
+    rate: Decimal
+    rate_period: str
+    # What was owed before the payment's date: the base of the interest.
+    balance: Decimal
+    # The instalment the payment was matched to.
+    due_date: date
+    # False while the rate is carried forward or estimated from the month.
+    rate_confirmed: bool
+
+
+def nearest_installment(
+    installments: Sequence[loan_schedule.Installment], day: date
+) -> Optional[loan_schedule.Installment]:
+    """The instalment due closest to ``day``, within the window; ties go to the earlier."""
+    near = [
+        row for row in installments if abs((row.due_date - day).days) <= INSTALMENT_MATCH_DAYS
+    ]
+    return min(near, key=lambda row: (abs((row.due_date - day).days), row.due_date), default=None)
+
+
+async def suggest_payment_split(
+    session: AsyncSession, loan: Account, payment_date: date, amount: Decimal
+) -> Optional[SuggestedSplit]:
+    """Split a payment to the loan into interest and principal.
+
+    The rate is the one the schedule shows for the instalment nearest the
+    payment, so the split and the schedule agree; the balance is the ledger's
+    before the payment's date, so the payment's own principal entry never
+    counts. None when no instalment falls within the window, the schedule is
+    not computed, nothing is owed, or a month's interest exceeds the amount.
+    """
+    # Local import: account_service imports this module.
+    from app.services import account_service
+
+    installments = await account_service.loan_installments(session, loan)
+    if not installments:
+        return None
+    match = nearest_installment(installments, payment_date)
+    if match is None or match.rate is None or match.rate_period is None:
+        return None
+    balance = await account_service.loan_debt_before(session, loan, payment_date)
+    if balance <= 0:
+        return None
+    interest = (balance * loan_schedule.monthly_rate(match.rate, match.rate_period)).quantize(
+        _CENT, rounding=ROUND_HALF_UP
+    )
+    if interest > amount:
+        return None
+    return SuggestedSplit(
+        principal=(amount - interest).quantize(_CENT, rounding=ROUND_HALF_UP),
+        interest=interest,
+        rate=match.rate,
+        rate_period=match.rate_period,
+        balance=balance,
+        due_date=match.due_date,
+        rate_confirmed=not (match.projected_rate or match.rate_estimated),
+    )

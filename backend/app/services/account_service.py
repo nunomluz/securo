@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from datetime import date as _Date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -1973,6 +1974,136 @@ async def get_account_running_balance(
     return series
 
 
+_LOAN_REQUIRED_FIELDS = (
+    "loan_original_amount",
+    "loan_interest_rate",
+    "loan_rate_period",
+    "loan_term_months",
+    "loan_first_payment_date",
+    "loan_amortization",
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class _LoanRows:
+    """The instalments a loan's schedule shows, and what it took to build them."""
+
+    # Terms still to set; the instalments stay empty while any is listed.
+    missing: list[str]
+    # Resets with no rate; the instalments are empty while any is listed.
+    missing_rates: list[_Date]
+    installments: list[loan_schedule.Installment]
+    # True for the single-rate schedule (no periods, overrides or repayments).
+    single_rate: bool
+    periods: list[loan_schedule.ContractTerms]
+    early_repayments: list[loan_schedule.EarlyRepayment]
+    origin_rate: Optional[Decimal]
+    origin_rate_period: Optional[str]
+
+
+async def _loan_rows(session: AsyncSession, loan: Account) -> _LoanRows:
+    periods, index_values, overrides, repayments = await loan_terms_service.schedule_inputs(session, loan)
+    required = _LOAN_REQUIRED_FIELDS
+    first_payment = loan.loan_first_payment_date
+    if first_payment is not None and any(period.start_date <= first_payment for period in periods):
+        # A period covers the contract from instalment 1: no origin rate is used.
+        required = tuple(
+            field for field in required if field not in ("loan_interest_rate", "loan_rate_period")
+        )
+    origin_rate = (
+        Decimal(str(loan.loan_interest_rate)) if loan.loan_interest_rate is not None else None
+    )
+    origin_rate_period = loan.loan_rate_period
+    rows = _LoanRows(
+        missing=[field for field in required if getattr(loan, field) is None],
+        missing_rates=[],
+        installments=[],
+        single_rate=not periods and not overrides and not repayments,
+        periods=periods,
+        early_repayments=[],
+        origin_rate=origin_rate,
+        origin_rate_period=origin_rate_period,
+    )
+    if rows.missing:
+        return rows
+
+    principal = Decimal(str(loan.loan_original_amount))
+    term_months = loan.loan_term_months
+    first_payment_date = loan.loan_first_payment_date
+    method = loan.loan_amortization
+    assert term_months is not None and first_payment_date is not None and method is not None
+    if rows.single_rate:
+        assert origin_rate is not None and origin_rate_period is not None
+        schedule = loan_schedule.build_schedule(
+            principal=principal,
+            rate_percent=origin_rate,
+            rate_period=origin_rate_period,
+            term_months=term_months,
+            first_payment_date=first_payment_date,
+            method=method,
+        )
+        # The single-rate schedule leaves the rate empty: it is the account's.
+        installments = [
+            dataclasses.replace(row, rate=origin_rate, rate_period=origin_rate_period)
+            for row in schedule
+        ]
+        return dataclasses.replace(rows, installments=installments)
+
+    timeline = loan_schedule.build_timeline(
+        principal=principal,
+        rate_percent=origin_rate,
+        rate_period=origin_rate_period,
+        term_months=term_months,
+        first_payment_date=first_payment_date,
+        method=method,
+        periods=periods,
+        index_values=index_values,
+        overrides=overrides,
+        early_repayments=repayments,
+    )
+    return dataclasses.replace(
+        rows,
+        missing_rates=timeline.missing_rates,
+        installments=timeline.installments,
+        early_repayments=timeline.early_repayments,
+    )
+
+
+async def loan_installments(
+    session: AsyncSession, loan: Account
+) -> Optional[list[loan_schedule.Installment]]:
+    """The instalments the loan's schedule shows, each with the rate it applies.
+
+    None when the loan's terms are incomplete or a reset has no rate yet (the
+    schedule then lists what is missing instead).
+    """
+    if loan.type != "loan":
+        return None
+    rows = await _loan_rows(session, loan)
+    if rows.missing or rows.missing_rates:
+        return None
+    return rows.installments
+
+
+async def loan_debt_before(session: AsyncSession, loan: Account, day: _Date) -> Decimal:
+    """What the ledger says is owed at the end of ``day - 1``, never negative.
+
+    Counted the way the loan's current balance is: for a loan kept by hand,
+    its posted, not ignored rows (the opening balance among them), none
+    dated after today; for a bank-connected one, the bank's balance unwound
+    past the rows dated from ``day`` on. A row dated ``day`` itself, such as
+    the payment's own principal entry, is never counted.
+    """
+    if loan.connection_id:
+        balance = await get_period_opening_balance(session, loan, day)
+    else:
+        balance = await _account_balance_at(
+            session, loan.id, day - timedelta(days=1), loan.currency
+        )
+    owed = -Decimal(str(balance)).quantize(Decimal("0.01"))
+    return max(Decimal("0.00"), owed)
+
+
 async def get_loan_schedule(
     session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
 ) -> Optional[dict]:
@@ -1999,42 +2130,22 @@ async def get_loan_schedule(
     loan = await session.get(Account, account["id"])
     if loan is None:
         return None
-    periods, index_values, overrides, repayments = await loan_terms_service.schedule_inputs(session, loan)
-    required = (
-        "loan_original_amount",
-        "loan_interest_rate",
-        "loan_rate_period",
-        "loan_term_months",
-        "loan_first_payment_date",
-        "loan_amortization",
-    )
-    first_payment = account["loan_first_payment_date"]
-    if first_payment is not None and any(period.start_date <= first_payment for period in periods):
-        # A period covers the contract from instalment 1: no origin rate is used.
-        required = tuple(
-            field for field in required if field not in ("loan_interest_rate", "loan_rate_period")
-        )
-    missing = [field for field in required if account.get(field) is None]
-    if missing:
-        payload["missing"] = missing
+    rows = await _loan_rows(session, loan)
+    if rows.missing:
+        payload["missing"] = rows.missing
+        return payload
+    if rows.missing_rates:
+        payload["missing_rates"] = rows.missing_rates
         return payload
 
     method = account["loan_amortization"]
-    origin_rate = (
-        Decimal(str(account["loan_interest_rate"])) if account["loan_interest_rate"] is not None else None
-    )
-    origin_rate_period = account["loan_rate_period"]
+    origin_rate = rows.origin_rate
+    origin_rate_period = rows.origin_rate_period
+    periods = rows.periods
+    schedule = rows.installments
     next_reset = None
-    if not periods and not overrides and not repayments:
-        assert origin_rate is not None
-        schedule = loan_schedule.build_schedule(
-            principal=Decimal(str(account["loan_original_amount"])),
-            rate_percent=origin_rate,
-            rate_period=origin_rate_period,
-            term_months=account["loan_term_months"],
-            first_payment_date=account["loan_first_payment_date"],
-            method=method,
-        )
+    if rows.single_rate:
+        assert origin_rate is not None and origin_rate_period is not None
         summary = loan_schedule.summarize(
             schedule,
             actual_balance=current_debt,
@@ -2045,22 +2156,6 @@ async def get_loan_schedule(
         current = schedule[0]
         current_rate, current_rate_period = origin_rate, origin_rate_period
     else:
-        timeline = loan_schedule.build_timeline(
-            principal=Decimal(str(account["loan_original_amount"])),
-            rate_percent=origin_rate,
-            rate_period=origin_rate_period,
-            term_months=account["loan_term_months"],
-            first_payment_date=account["loan_first_payment_date"],
-            method=method,
-            periods=periods,
-            index_values=index_values,
-            overrides=overrides,
-            early_repayments=repayments,
-        )
-        if timeline.missing_rates:
-            payload["missing_rates"] = timeline.missing_rates
-            return payload
-        schedule = timeline.installments
         today = app_today()
         # The rate and payment in force: the next instalment's, or the last's.
         # None when early repayments cleared the debt before instalment 1.
@@ -2070,10 +2165,10 @@ async def get_loan_schedule(
         current_rate = origin_rate
         current_rate_period = origin_rate_period
         method_now = method
+        first_payment = account["loan_first_payment_date"]
         if current is not None:
             current_rate = current.rate if current.rate is not None else origin_rate
             current_rate_period = current.rate_period or origin_rate_period
-            first_payment = account["loan_first_payment_date"]
             starts = loan_schedule.interest_start(first_payment, current.number)
             for period in sorted(periods, key=lambda terms: terms.start_date):
                 if (
@@ -2092,7 +2187,7 @@ async def get_loan_schedule(
                 else Decimal("0")
             ),
             current=current,
-            early_repayments=timeline.early_repayments,
+            early_repayments=rows.early_repayments,
         )
         if schedule:
             next_reset = loan_terms_service.next_reset_date(
@@ -2107,7 +2202,7 @@ async def get_loan_schedule(
                 "principal": float(repayment.principal),
                 "effect": repayment.effect,
             }
-            for repayment in timeline.early_repayments
+            for repayment in rows.early_repayments
         ]
 
     def installment(row: loan_schedule.Installment) -> dict:

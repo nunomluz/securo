@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -24,6 +25,7 @@ from app.schemas.account import (
     LoanBalanceAdjustment,
     LoanBalanceUpdate,
     LoanScheduleRead,
+    SuggestedPaymentSplitRead,
     AccountSummary,
     AccountUpdate,
     CreditCardBillRead,
@@ -34,7 +36,7 @@ from app.schemas.loan_terms import (
     LoanRateOverrideRead,
     LoanRateOverridesReplace,
 )
-from app.services import account_service, loan_terms_service
+from app.services import account_service, loan_terms_service, mortgage_service
 from app.services.fx_rate_service import _resolve_rate
 from app.services.loan_schedule import INDEX_TENOR_MONTHS
 
@@ -220,6 +222,29 @@ async def get_loan_schedule(
     if schedule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
     return schedule
+
+
+@router.get(
+    "/{account_id}/suggested-payment-split",
+    response_model=Optional[SuggestedPaymentSplitRead],
+)
+async def suggest_payment_split(
+    account_id: uuid.UUID,
+    payment_date: date = Query(alias="date"),
+    amount: Decimal = Query(gt=0, decimal_places=2),
+    ctx: WorkspaceContext = Depends(current_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """How a payment of ``amount`` on ``date`` splits into interest and principal.
+
+    null when there is nothing to suggest: no instalment near the date, a
+    schedule that cannot be computed, nothing owed, or interest above the amount.
+    """
+    loan = await account_service.get_account(session, account_id, ctx.workspace.id)
+    if loan is None or loan.type != "loan":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    split = await mortgage_service.suggest_payment_split(session, loan, payment_date, amount)
+    return dataclasses.asdict(split) if split is not None else None
 
 
 @router.post("/{account_id}/loan-balance", response_model=LoanBalanceAdjustment)

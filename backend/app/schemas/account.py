@@ -283,6 +283,22 @@ class LoanScheduleRead(BaseModel):
     early_repayments: list[LoanEarlyRepaymentRead] = []
 
 
+class SuggestedPaymentSplitRead(BaseModel):
+    """A payment to a loan split into a month's interest and principal."""
+
+    principal: Decimal
+    interest: Decimal
+    # The rate of the matched instalment (percent) and how it is quoted.
+    rate: Decimal
+    rate_period: str
+    # What the ledger says was owed before the payment's date.
+    balance: Decimal
+    # The instalment the payment was matched to.
+    due_date: date
+    # False while the rate is carried forward or estimated from the month.
+    rate_confirmed: bool
+
+
 class LoanBalanceUpdate(BaseModel):
     """What the lender says is owed on a date, to bring the ledger in line."""
 

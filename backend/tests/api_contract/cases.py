@@ -130,6 +130,7 @@ PARAM_WORLD_KEYS_BY_OPERATION.update({
     (method, f"/api/accounts/{{account_id}}/{route}"): {"account_id": "loan_account_id"}
     for method, route in (
         ("GET", "loan-schedule"),
+        ("GET", "suggested-payment-split"),
         ("POST", "loan-balance"),
         ("GET", "loan-periods"),
         ("PUT", "loan-periods"),
