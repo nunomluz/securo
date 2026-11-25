@@ -2877,6 +2877,17 @@ export type LoanKind = 'mortgage' | 'auto' | 'personal' | 'student' | 'other'
 export type LoanRatePeriod = 'monthly' | 'yearly_effective' | 'yearly_nominal'
 export type LoanAmortization = 'price' | 'sac'
 
+/** What the backend suggests for a mortgage payment's split, from the loan's real balance. Decimals arrive as strings. */
+export interface SuggestedPaymentSplit {
+  principal: string
+  interest: string
+  rate: string
+  rate_period: LoanRatePeriod
+  balance: string
+  due_date: string
+  rate_confirmed: boolean
+}
+
 export interface LoanInstallment {
   number: number
   due_date: string

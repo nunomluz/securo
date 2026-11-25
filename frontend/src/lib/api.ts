@@ -35,6 +35,7 @@ import type {
   LoanBalanceAdjustment,
   LoanBalanceUpdate,
   LoanSchedule,
+  SuggestedPaymentSplit,
   LoanContractPeriod,
   LoanRateOverride,
   ReferenceRate,
@@ -699,6 +700,10 @@ export const accounts = {
   },
   loanSchedule: async (id: string): Promise<LoanSchedule> => {
     const { data } = await api.get(`/accounts/${id}/loan-schedule`)
+    return data
+  },
+  suggestedPaymentSplit: async (id: string, date: string, amount: number): Promise<SuggestedPaymentSplit | null> => {
+    const { data } = await api.get(`/accounts/${id}/suggested-payment-split`, { params: { date, amount: amount.toFixed(2) } })
     return data
   },
   loanPeriods: async (id: string): Promise<LoanContractPeriod[]> => {

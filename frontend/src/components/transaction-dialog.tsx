@@ -56,7 +56,7 @@ import { TransactionSplitsSection, type TransactionSettleInput } from '@/compone
 import { TransactionReimbursementsSection } from '@/components/transaction-reimbursements-section'
 import { buildInstallmentSeriesInput, hasNonStatusChange, isManualInstallmentSeriesRow } from '@/lib/installment-series'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
-import type { Account, Transaction, RecurringTransaction, TransactionSplitsInput, TransactionEditPayload, InstallmentSeriesInput, TransactionApplyScope, CategoryGroup, Category, CategoryLineShareType, Rule, RuleCondition, RuleConditionNode, Payee, LoanInstallment } from '@/types'
+import type { Account, Transaction, RecurringTransaction, TransactionSplitsInput, TransactionEditPayload, InstallmentSeriesInput, TransactionApplyScope, CategoryGroup, Category, CategoryLineShareType, Rule, RuleCondition, RuleConditionNode, Payee } from '@/types'
 import { TransactionCategoryLinesSection } from '@/components/transaction-category-lines-section'
 import {
   buildLinesPayload,
@@ -2450,28 +2450,6 @@ interface MortgagePartDraft {
   effect: 'reduce_payment' | 'reduce_term'
 }
 
-// The instalment of a loan's schedule nearest the payment's date, within this many days either way.
-const SCHEDULE_MATCH_DAYS = 20
-
-function dayNumber(value: string): number {
-  const [year, month, day] = value.slice(0, 10).split('-').map(Number)
-  return Date.UTC(year, month - 1, day) / 86_400_000
-}
-
-function nearestInstallment(installments: LoanInstallment[], paymentDate: string): LoanInstallment | null {
-  const target = dayNumber(paymentDate)
-  let best: LoanInstallment | null = null
-  let bestDistance = Infinity
-  for (const item of installments) {
-    const distance = Math.abs(dayNumber(item.due_date) - target)
-    if (distance < bestDistance) {
-      best = item
-      bestDistance = distance
-    }
-  }
-  return best && bestDistance <= SCHEDULE_MATCH_DAYS ? best : null
-}
-
 function MortgagePaymentEditor({
   transaction,
   accounts,
@@ -2481,7 +2459,6 @@ function MortgagePaymentEditor({
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const dateLocale = useDateLocale()
   const displayLocale = useDisplayLocale()
   const queryClient = useQueryClient()
   const loans = useMemo(
@@ -2498,22 +2475,20 @@ function MortgagePaymentEditor({
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null)
   const isExpanded = expandedOverride ?? !!data?.allocations.length
   // A payment split across several loans cannot be guessed, so only a single
-  // loan's schedule is looked at, and only for a payment with no saved split.
-  const scheduleLoan = loans.length === 1 && account?.type !== 'loan' ? loans[0] : undefined
-  const { data: schedule } = useQuery({
-    queryKey: ['accounts', scheduleLoan?.id, 'loan-schedule'],
-    queryFn: () => accountsApi.loanSchedule(scheduleLoan!.id),
-    enabled: !!scheduleLoan && isExpanded && !!data && data.allocations.length === 0,
+  // loan is asked about, and only for a payment with no saved split. The
+  // backend matches the payment to an instalment and works the interest out
+  // from the loan's real balance.
+  const suggestionLoan = loans.length === 1 && account?.type !== 'loan' ? loans[0] : undefined
+  const paymentAmount = Number(transaction.amount)
+  const { data: suggested } = useQuery({
+    queryKey: ['accounts', suggestionLoan?.id, 'suggested-payment-split', transaction.date, paymentAmount],
+    queryFn: () => accountsApi.suggestedPaymentSplit(suggestionLoan!.id, transaction.date.slice(0, 10), paymentAmount),
+    enabled: !!suggestionLoan && isExpanded && !!data && data.allocations.length === 0,
     retry: false,
   })
   const suggestion = (() => {
-    if (!scheduleLoan || !schedule || !data || data.allocations.length > 0) return null
-    const match = nearestInstallment(schedule.installments ?? [], transaction.date)
-    if (!match) return null
-    const interestCents = amountToCents(match.interest)
-    const principalCents = amountToCents(Number(transaction.amount)) - interestCents
-    if (principalCents < 0) return null
-    return { loanId: scheduleLoan.id, match, principal: (principalCents / 100).toFixed(2), interest: (interestCents / 100).toFixed(2) }
+    if (!suggestionLoan || !suggested || !data || data.allocations.length > 0) return null
+    return { loanId: suggestionLoan.id, split: suggested, principal: suggested.principal, interest: suggested.interest }
   })()
   const amounts: Record<string, MortgagePartDraft> = draftAmounts ?? (suggestion
     ? { [suggestion.loanId]: { principal: suggestion.principal, interest: suggestion.interest, kind: 'regular', fee: '', effect: 'reduce_payment' } }
@@ -2590,7 +2565,6 @@ function MortgagePaymentEditor({
   // Share of the payment, not of the parts entered so far: the label says
   // "payment split", and while the parts are still short of the payment a
   // denominator of their own sum reads as 100% of a payment half allocated.
-  const paymentAmount = Number(transaction.amount)
   const percentage = (value: string, totalAmount: number) => totalAmount ? (Number(value || 0) / totalAmount * 100).toFixed(1) : '0.0'
   return (
     <section className="rounded-lg border border-border p-3 space-y-3">
@@ -2650,10 +2624,13 @@ function MortgagePaymentEditor({
               </fieldset>
             </>}
             {suggestion?.loanId === loan.id && !draftAmounts?.[loan.id] && (
-              <p className="text-xs text-muted-foreground">{t('transactions.mortgageScheduleFill', {
-                date: new Date(suggestion.match.due_date.slice(0, 10) + 'T00:00:00').toLocaleDateString(dateLocale),
-                interest: formatCurrency(suggestion.match.interest, transaction.currency, displayLocale),
-              })}</p>
+              <p className="text-xs text-muted-foreground">
+                {t('transactions.mortgageBalanceFill', {
+                  balance: formatCurrency(Number(suggestion.split.balance), transaction.currency, displayLocale),
+                  rate: String(Number(suggestion.split.rate)),
+                })}
+                {!suggestion.split.rate_confirmed && ' ' + t('transactions.mortgageRateEstimated')}
+              </p>
             )}
             <p className="text-xs text-muted-foreground">{t('transactions.mortgageSplitPercentages', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount) })}</p>
           </div>

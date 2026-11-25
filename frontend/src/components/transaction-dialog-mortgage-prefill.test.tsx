@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TransactionDialog } from '@/components/transaction-dialog'
 import { accounts as accountsApi, assets, currencies, groups, mortgagePayments, payees } from '@/lib/api'
 import { renderWithProviders, t } from '@/test/utils'
-import type { Account, LoanInstallment, LoanSchedule, Transaction } from '@/types'
+import type { Account, SuggestedPaymentSplit, Transaction } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }),
@@ -55,19 +55,25 @@ const bank = { id: 'acc-a', name: 'Alpha Bank', type: 'checking', currency: 'USD
 const loanOne = { id: 'loan-1', name: 'Mortgage', type: 'loan', currency: 'USD', secured_asset_id: 'property-1' } as Account
 const loanTwo = { id: 'loan-2', name: 'Second loan', type: 'loan', currency: 'USD', secured_asset_id: 'property-2' } as Account
 
-function installment(dueDate: string, interest: number): LoanInstallment {
-  return { number: 1, due_date: dueDate, payment: 250, interest, principal: 250 - interest, balance: 1000 }
-}
 
-function schedule(installments: LoanInstallment[]): LoanSchedule {
-  return { account_id: 'loan-1', currency: 'USD', configured: true, installments } as LoanSchedule
+function suggestion(overrides: Partial<SuggestedPaymentSplit> = {}): SuggestedPaymentSplit {
+  return {
+    principal: '170.00',
+    interest: '80.00',
+    rate: '3.500000',
+    rate_period: 'yearly_nominal',
+    balance: '27428.57',
+    due_date: '2026-10-20',
+    rate_confirmed: true,
+    ...overrides,
+  }
 }
 
 function render({
   loans = [loanOne],
-  installments = [installment('2026-10-20', 80)],
+  suggested = suggestion() as SuggestedPaymentSplit | null,
   allocations = [] as never[],
-}: { loans?: Account[]; installments?: LoanInstallment[]; allocations?: never[] } = {}) {
+}: { loans?: Account[]; suggested?: SuggestedPaymentSplit | null; allocations?: never[] } = {}) {
   vi.spyOn(currencies, 'list').mockResolvedValue([])
   vi.spyOn(payees, 'list').mockResolvedValue([])
   vi.spyOn(groups, 'list').mockResolvedValue([])
@@ -83,7 +89,7 @@ function render({
     principal_percentage: 0,
     interest_percentage: 0,
   })
-  const loanSchedule = vi.spyOn(accountsApi, 'loanSchedule').mockResolvedValue(schedule(installments))
+  const suggestedPaymentSplit = vi.spyOn(accountsApi, 'suggestedPaymentSplit').mockResolvedValue(suggested)
   const replace = vi.spyOn(mortgagePayments, 'replace').mockResolvedValue({} as never)
   const rendered = renderWithProviders(
     <TransactionDialog
@@ -98,70 +104,74 @@ function render({
       error={null}
     />,
   )
-  return { ...rendered, replace, loanSchedule }
+  return { ...rendered, replace, suggestedPaymentSplit }
 }
 
-const hint = () =>
-  t('transactions.mortgageScheduleFill', { date: new Date('2026-10-20T00:00:00').toLocaleDateString('en-US'), interest: '$80.00' })
+const hint = () => t('transactions.mortgageBalanceFill', { balance: '$27,428.57', rate: '3.5' })
+const estimateNote = () => t('transactions.mortgageRateEstimated')
 
 async function open(user: ReturnType<typeof render>['user']) {
   await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
 }
 
-describe('mortgage split filled in from the schedule', () => {
-  it('fills the interest and the balancing principal from an instalment 5 days away', async () => {
-    const { user } = render()
+describe('mortgage split filled in from the loan balance', () => {
+  it('asks the backend for the payment date and amount, and fills interest and principal', async () => {
+    const { user, suggestedPaymentSplit } = render()
     await open(user)
     await waitFor(() => expect(screen.getByLabelText(t('transactions.mortgageInterest'))).toHaveValue(80))
+    expect(suggestedPaymentSplit).toHaveBeenCalledWith('loan-1', '2026-10-15', 250)
     expect(screen.getByLabelText(t('transactions.mortgagePrincipal'))).toHaveValue(170)
     expect(screen.getByText(hint())).toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(estimateNote()))).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: t('transactions.saveMortgageAllocation') })).toBeEnabled()
   })
 
-  it('does not fetch the schedule until the editor is open', async () => {
-    const { loanSchedule } = render()
+  it('says the rate is an estimate when it is not confirmed', async () => {
+    const { user } = render({ suggested: suggestion({ rate_confirmed: false }) })
+    await open(user)
+    expect(await screen.findByText(`${hint()} ${estimateNote()}`)).toBeInTheDocument()
+  })
+
+  it('does not ask until the editor is open', async () => {
+    const { suggestedPaymentSplit } = render()
     await screen.findByRole('button', { name: t('transactions.mortgageAllocation') })
-    expect(loanSchedule).not.toHaveBeenCalled()
+    expect(suggestedPaymentSplit).not.toHaveBeenCalled()
   })
 
-  it('fills nothing when the nearest instalment is 30 days away', async () => {
-    const { user, loanSchedule } = render({ installments: [installment('2026-11-14', 80)] })
+  it('fills nothing, and shows no error, when there is no suggestion', async () => {
+    const { user, suggestedPaymentSplit } = render({ suggested: null })
     await open(user)
-    await waitFor(() => expect(loanSchedule).toHaveBeenCalled())
+    await waitFor(() => expect(suggestedPaymentSplit).toHaveBeenCalled())
     expect(screen.getByLabelText(t('transactions.mortgageInterest'))).toHaveValue(null)
-    expect(screen.queryByText(/Filled in from the schedule/)).not.toBeInTheDocument()
-  })
-
-  it('fills nothing when the interest is more than the payment', async () => {
-    const { user, loanSchedule } = render({ installments: [installment('2026-10-20', 300)] })
-    await open(user)
-    await waitFor(() => expect(loanSchedule).toHaveBeenCalled())
-    expect(screen.getByLabelText(t('transactions.mortgageInterest'))).toHaveValue(null)
+    expect(screen.queryByText(/Filled in from the loan/)).not.toBeInTheDocument()
+    expect(screen.queryByText(t('transactions.mortgageSaveError'))).not.toBeInTheDocument()
   })
 
   it('shows a saved breakdown as it is', async () => {
     // A saved breakdown opens expanded already.
-    render({
+    const { suggestedPaymentSplit } = render({
       allocations: [{ loan_account_id: 'loan-1', principal_amount: 200, interest_amount: 50, kind: 'regular' }] as never[],
     })
     expect(await screen.findByLabelText(t('transactions.mortgageInterest'))).toHaveValue(50)
     expect(screen.getByLabelText(t('transactions.mortgagePrincipal'))).toHaveValue(200)
-    expect(screen.queryByText(/Filled in from the schedule/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Filled in from the loan/)).not.toBeInTheDocument()
+    expect(suggestedPaymentSplit).not.toHaveBeenCalled()
   })
 
   it('fills nothing across two candidate loans', async () => {
-    const { user } = render({ loans: [loanOne, loanTwo] })
+    const { user, suggestedPaymentSplit } = render({ loans: [loanOne, loanTwo] })
     await open(user)
     const interests = await screen.findAllByLabelText(t('transactions.mortgageInterest'))
     expect(interests.map(input => (input as HTMLInputElement).value)).toEqual(['', ''])
-    expect(screen.queryByText(/Filled in from the schedule/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Filled in from the loan/)).not.toBeInTheDocument()
+    expect(suggestedPaymentSplit).not.toHaveBeenCalled()
   })
 
-  it('fills nothing when the loan has no schedule', async () => {
-    const { user, loanSchedule } = render()
-    loanSchedule.mockRejectedValue(new Error('boom'))
+  it('fills nothing when the request fails', async () => {
+    const { user, suggestedPaymentSplit } = render()
+    suggestedPaymentSplit.mockRejectedValue(new Error('boom'))
     await open(user)
-    await waitFor(() => expect(loanSchedule).toHaveBeenCalled())
+    await waitFor(() => expect(suggestedPaymentSplit).toHaveBeenCalled())
     expect(screen.getByLabelText(t('transactions.mortgageInterest'))).toHaveValue(null)
   })
 
