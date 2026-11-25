@@ -1607,7 +1607,7 @@
     "indexMethodAverage": "Monatsdurchschnitt des Vormonats",
     "indexMethodFixing": "Fixing am Anpassungstag",
     "estimatedMarker": "≈",
-    "estimatedHint": "Geschätzt: Das Euribor-Fixing für diese Anpassung ist noch nicht veröffentlicht",
+    "estimatedHint": "Geschätzt aus dem Euribor-Monatsdurchschnitt, bis Sie den Zins Ihrer Bank eintragen",
     "rateToConfirm": "Tragen Sie den Zins aus dem Schreiben Ihrer Bank für die Anpassung am {{date}} ein",
     "enterRate": "Zins eintragen",
     "projectedHint": "Geschätzt aus dem letzten bekannten Indexwert",

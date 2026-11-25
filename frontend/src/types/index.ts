@@ -2889,7 +2889,7 @@ export interface LoanInstallment {
   rate_period?: LoanRatePeriod | null
   /** True when the rate is a projection from the last known index value. */
   projected_rate?: boolean
-  /** True when the index value is an estimate (the fixing day or month is not published yet). */
+  /** True when a fixing-day rate is estimated from the month's Euribor average, until the bank's rate is entered. */
   rate_estimated?: boolean
 }
 

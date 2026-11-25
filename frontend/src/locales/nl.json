@@ -1608,7 +1608,7 @@
     "indexMethodAverage": "Maandgemiddelde van de vorige maand",
     "indexMethodFixing": "Fixing op de herzieningsdatum",
     "estimatedMarker": "≈",
-    "estimatedHint": "Geschat: de Euribor-fixing voor deze herziening is nog niet gepubliceerd",
+    "estimatedHint": "Geschat op basis van het maandgemiddelde van de Euribor tot je de rente van je bank invoert",
     "rateToConfirm": "Voer de rente uit de brief van je bank in voor de herziening van {{date}}",
     "enterRate": "Rente invoeren",
     "projectedHint": "Geschat op basis van de laatst bekende indexwaarde",

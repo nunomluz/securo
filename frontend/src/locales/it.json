@@ -1612,7 +1612,7 @@
     "indexMethodAverage": "Media mensile del mese precedente",
     "indexMethodFixing": "Fixing alla data di revisione",
     "estimatedMarker": "≈",
-    "estimatedHint": "Stimato: il fixing dell’Euribor per questa revisione non è ancora stato pubblicato",
+    "estimatedHint": "Stimato dalla media mensile dell’Euribor finché non inserisci il tasso della tua banca",
     "rateToConfirm": "Inserisci il tasso indicato nella lettera della tua banca per la revisione del {{date}}",
     "enterRate": "Inserisci tasso",
     "projectedHint": "Stimato dall’ultimo valore noto dell’indice",

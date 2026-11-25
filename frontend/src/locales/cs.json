@@ -1692,7 +1692,7 @@
     "indexMethodAverage": "Měsíční průměr předchozího měsíce",
     "indexMethodFixing": "Fixing v den úpravy",
     "estimatedMarker": "≈",
-    "estimatedHint": "Odhad: fixing Euriboru pro tuto úpravu ještě nebyl zveřejněn",
+    "estimatedHint": "Odhad z měsíčního průměru Euriboru, dokud nezadáte sazbu od banky",
     "rateToConfirm": "Zadejte sazbu z dopisu od banky pro úpravu k {{date}}",
     "enterRate": "Zadat sazbu",
     "projectedHint": "Odhad podle poslední známé hodnoty indexu",

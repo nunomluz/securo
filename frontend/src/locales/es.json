@@ -1612,7 +1612,7 @@
     "indexMethodAverage": "Media mensual del mes anterior",
     "indexMethodFixing": "Fixing en la fecha de revisión",
     "estimatedMarker": "≈",
-    "estimatedHint": "Estimado: el fixing del Euríbor de esta revisión aún no se ha publicado",
+    "estimatedHint": "Estimado a partir de la media mensual del Euríbor hasta que introduzcas el tipo de tu banco",
     "rateToConfirm": "Introduce el tipo que figura en la carta de tu banco para la revisión del {{date}}",
     "enterRate": "Introducir tipo",
     "projectedHint": "Estimada con el último valor conocido del índice",
