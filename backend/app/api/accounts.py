@@ -260,7 +260,7 @@ async def replace_loan_periods(
     try:
         periods = await loan_terms_service.replace_periods(session, account_id, ctx.workspace.id, data)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     if periods is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
     return periods
@@ -288,7 +288,7 @@ async def replace_loan_rate_overrides(
     try:
         overrides = await loan_terms_service.replace_overrides(session, account_id, ctx.workspace.id, data)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     if overrides is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
     return overrides
