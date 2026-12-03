@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-23
-- Origin: feat/variable-rate-loans
+- Origin: mortgages whose rate changes over their life: fixed periods, Euribor plus a spread, renegotiations
 
 ## Context
 
