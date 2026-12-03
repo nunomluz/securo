@@ -612,7 +612,7 @@ async def refinance(
         verb = "exceeds the debt" if payoff > debt else "must settle the loan"
         raise ValueError(
             f"The payoff {verb}: the loan owes {debt} on {data.date.isoformat()}, so first bring"
-            " the loan to the lender's figure with \"balance from the lender's statement\"."
+            " the loan to the lender's figure with \"Update balance\" on the loan's page."
         )
 
     # Stamping the transfer may fetch a missing FX rate, and that fetch commits
