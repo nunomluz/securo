@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from app.services.loan_schedule import INDEX_METHODS, ContractTerms, build_timeline
+from app.services.loan_schedule import INDEX_METHODS, ContractTerms, add_months, build_timeline
 
 
 def _period(
@@ -34,14 +34,19 @@ def _first_row(
     overrides: Optional[dict[date, Decimal]] = None,
     **period_args,
 ):
+    """The schedule of a Euribor loan that starts, and first resets, on ``start``.
+
+    Its first payment is a month later, and its one period starts there.
+    """
+    first_payment = add_months(start, 1)
     timeline = build_timeline(
         principal=Decimal("100000"),
         rate_percent=None,
         rate_period=None,
         term_months=24,
-        first_payment_date=start,
+        first_payment_date=first_payment,
         method="price",
-        periods=[_period(start, **period_args)],
+        periods=[_period(first_payment, **period_args)],
         index_values={("EURIBOR_12M", month): Decimal(v) for month, v in values.items()},
         overrides=overrides or {},
     )

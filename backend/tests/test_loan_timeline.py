@@ -491,6 +491,7 @@ def test_the_instalment_due_when_a_period_starts_keeps_the_rate_before_it():
     assert rows[23].due_date == _SWITCH
     assert rows[23].rate == Decimal("3.75")
     assert rows[24].rate == Decimal("3.000000")
+    assert rows[24].rate_reset == _SWITCH
     # The payment changes with the rate, not an instalment before it.
     assert rows[23].payment == rows[22].payment
     assert rows[24].payment != rows[23].payment
@@ -503,6 +504,7 @@ def test_the_instalment_due_on_a_reset_date_keeps_the_rate_before_it():
     assert rows[29].due_date == reset
     assert rows[29].rate == Decimal("3.000000")
     assert rows[30].rate == Decimal("3.500000")
+    assert rows[30].rate_reset == reset
 
 
 def test_a_lender_rate_on_a_reset_date_applies_from_the_next_instalment():
@@ -528,8 +530,11 @@ def test_a_period_from_the_first_payment_covers_the_loan_from_its_start():
         index_values=_euribor_6m(m2024_11="3.000", m2025_05="2.000"),
     ).installments
 
+    start = add_months(FIRST, -1)
     assert [row.rate for row in rows[:6]] == [Decimal("4.000000")] * 6
+    assert rows[0].rate_reset == start
     assert rows[6].rate == Decimal("3.000000")
+    assert rows[6].rate_reset == add_months(start, 6)
 
 
 def test_an_anchor_after_the_loan_starts_sets_the_first_rate_at_the_start():

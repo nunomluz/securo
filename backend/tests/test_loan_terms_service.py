@@ -746,7 +746,9 @@ async def test_only_a_euribor_period_has_an_index_method(
 async def test_a_fixing_period_reads_the_resets_own_month(
     client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
 ):
-    anchor = FIRST.replace(day=1)
+    # The period from the first payment starts with the loan, a month before it:
+    # its first reset is in that month.
+    anchor = add_months(FIRST, -1).replace(day=1)
     loan = await _loan(client, auth_headers)
     account = await session.get(loan_terms_service.Account, uuid.UUID(loan["id"]))
     assert account is not None
@@ -773,15 +775,17 @@ async def test_a_fixing_loan_lists_the_past_resets_still_to_confirm(
     client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
 ):
     first = _first_payment(8)
-    second = add_months(first, 6)
+    # The loan starts a month before its first payment: that is its first reset.
+    start = add_months(first, -1)
+    second = add_months(start, 6)
     loan = await _loan(client, auth_headers, loan_first_payment_date=first.isoformat(), loan_term_months=36)
     account_id = uuid.UUID(loan["id"])
     await loan_terms_service.replace_periods(
         session, account_id, test_workspace.id, _periods(_indexed(first, index_method="fixing"))
     )
-    await _publish(session, "EURIBOR_6M", {first.replace(day=1): "2.2", second.replace(day=1): "2.4"})
+    await _publish(session, "EURIBOR_6M", {start.replace(day=1): "2.2", second.replace(day=1): "2.4"})
     await loan_terms_service.replace_overrides(
-        session, account_id, test_workspace.id, _overrides({"effective_date": first, "rate": "3.25"})
+        session, account_id, test_workspace.id, _overrides({"effective_date": start, "rate": "3.25"})
     )
 
     body = (await _schedule(client, auth_headers, loan)).json()
@@ -790,9 +794,10 @@ async def test_a_fixing_loan_lists_the_past_resets_still_to_confirm(
     assert body["rates_to_confirm"] == [second.isoformat()]
     by_due = {row["due_date"]: row["rate_estimated"] for row in body["installments"]}
     assert by_due[first.isoformat()] is False
-    assert by_due[add_months(first, 5).isoformat()] is False
-    assert by_due[second.isoformat()] is True
+    # The instalment due on the second reset pays for the month before it.
+    assert by_due[second.isoformat()] is False
     assert by_due[add_months(second, 1).isoformat()] is True
+    assert by_due[add_months(second, 2).isoformat()] is True
 
 
 @pytest.mark.asyncio
