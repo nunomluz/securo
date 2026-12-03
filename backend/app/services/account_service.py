@@ -2058,8 +2058,10 @@ async def get_loan_schedule(
         current_rate_period = current.rate_period or origin_rate_period
         assert current_rate is not None and current_rate_period is not None
         method_now = method
+        first_payment = account["loan_first_payment_date"]
+        starts = loan_schedule.interest_start(first_payment, current.number)
         for period in sorted(periods, key=lambda terms: terms.start_date):
-            if period.start_date <= current.due_date and period.amortization:
+            if loan_schedule.effective_start(period, first_payment) <= starts and period.amortization:
                 method_now = period.amortization
         summary = loan_schedule.summarize(
             schedule,
@@ -2069,7 +2071,9 @@ async def get_loan_schedule(
             rate=loan_schedule.monthly_rate(current_rate, current_rate_period),
             current=current,
         )
-        next_reset = loan_terms_service.next_reset_date(periods, today, schedule[-1].due_date)
+        next_reset = loan_terms_service.next_reset_date(
+            periods, today, schedule[-1].due_date, first_payment
+        )
 
     def installment(row: loan_schedule.Installment) -> dict:
         rate = row.rate if row.rate is not None else origin_rate

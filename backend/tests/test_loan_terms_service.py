@@ -172,14 +172,15 @@ async def test_a_variable_loan_from_day_one_needs_no_origin_rate(
     await loan_terms_service.replace_periods(
         session, uuid.UUID(loan["id"]), test_workspace.id, _periods(_indexed(FIRST, "EURIBOR_3M"))
     )
-    # Resets on Jan, Apr, Jul and Oct 15 use the previous month's average.
+    # The loan starts a month before its first payment: resets on Dec 15, Mar 15,
+    # Jun 15 and Sep 15 use the previous month's average.
     await _publish(
         session,
         "EURIBOR_3M",
-        {date(2024, 12, 1): "2.5", date(2025, 3, 1): "2.0", date(2025, 6, 1): "1.5", date(2025, 9, 1): "1.0"},
+        {date(2024, 11, 1): "2.5", date(2025, 2, 1): "2.0", date(2025, 5, 1): "1.5", date(2025, 8, 1): "1.0"},
     )
     # Another index is never read for this loan.
-    await _publish(session, "EURIBOR_12M", {date(2025, 3, 1): "9"})
+    await _publish(session, "EURIBOR_12M", {date(2025, 2, 1): "9"})
 
     response = await _schedule(client, auth_headers, loan)
 
@@ -217,8 +218,10 @@ async def test_a_mixed_loan_reports_the_rate_in_force_and_the_next_reset(
 
     assert body["configured"] is True
     rows = body["installments"]
-    assert (rows[11]["rate"], rows[11]["rate_period"], rows[11]["projected_rate"]) == (1, "monthly", False)
-    assert (rows[12]["rate"], rows[12]["rate_period"], rows[12]["projected_rate"]) == (2.75, "yearly_nominal", True)
+    # The instalment due on the day the period starts pays interest for the month
+    # before it, at the old rate; the next one is the first at the new rate.
+    assert (rows[12]["rate"], rows[12]["rate_period"], rows[12]["projected_rate"]) == (1, "monthly", False)
+    assert (rows[13]["rate"], rows[13]["rate_period"], rows[13]["projected_rate"]) == (2.75, "yearly_nominal", True)
     assert body["current_rate"] == 1
     assert body["current_rate_period"] == "monthly"
     assert body["next_reset_date"] == turns_variable.isoformat()
@@ -303,7 +306,8 @@ async def test_missing_index_values_are_listed_not_failed(
     body = response.json()
     assert body["configured"] is False
     assert body["missing"] == []
-    assert body["missing_rates"] == ["2025-01-15", "2026-01-15"]
+    # A period from the first payment starts with the loan, a month before it.
+    assert body["missing_rates"] == ["2024-12-15", "2026-01-15"]
     assert body["installments"] == []
 
 
@@ -348,9 +352,10 @@ async def test_an_override_must_sit_in_an_indexed_period(
     body = (await _schedule(client, auth_headers, loan)).json()
     assert body["configured"] is True
     rates = [(row["rate"], row["projected_rate"]) for row in body["installments"]]
-    # The override is the rate from its date until the next reset (2026-01-15,
-    # after the last instalment), even with no published index values.
-    assert rates == [(3, False)] * 6 + [(4, False)] * 6
+    # The override is the rate of the interest periods from its date until the
+    # next reset (2026-01-15, after the last instalment), even with no published
+    # index values. The instalment due on 2025-07-15 pays for the month before.
+    assert rates == [(3, False)] * 7 + [(4, False)] * 5
 
 
 @pytest.mark.asyncio
@@ -405,7 +410,7 @@ async def test_periods_of_another_workspace_are_not_found(
     # The owner's workspace still has its period.
     periods = await loan_terms_service.list_periods(session, account_id, other.id)
     assert periods is not None and [p.index_code for p in periods] == ["CUSTOM"]
-    assert (await _schedule(client, other_headers, loan)).json()["missing_rates"] == ["2025-01-15"]
+    assert (await _schedule(client, other_headers, loan)).json()["missing_rates"] == ["2024-12-15"]
 
 
 @pytest.mark.asyncio

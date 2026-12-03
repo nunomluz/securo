@@ -25,6 +25,8 @@ from app.services.loan_schedule import (
     ContractTerms,
     EarlyRepayment,
     add_months,
+    period_start,
+    reset_anchor,
 )
 
 # An indexed period quotes index + spread as a nominal yearly rate.
@@ -70,12 +72,27 @@ async def _overrides(
     return list(result.scalars().all())
 
 
-def _orphaned(days: Sequence[date], periods: Sequence[LoanContractPeriod]) -> list[date]:
-    """The dates outside every indexed period (from its start to the next period's)."""
+def _orphaned(
+    days: Sequence[date],
+    periods: Sequence[LoanContractPeriod],
+    first_payment_date: Optional[date],
+) -> list[date]:
+    """The dates outside every indexed period (from its start to the next period's).
+
+    A period starts where ``loan_schedule.period_start`` says: one from the
+    first payment date covers the loan from its start, its first reset.
+    """
     ordered = sorted(periods, key=lambda period: period.start_date)
     orphaned = []
     for day in days:
-        covering = next((p for p in reversed(ordered) if p.start_date <= day), None)
+        covering = next(
+            (
+                p
+                for p in reversed(ordered)
+                if period_start(p.start_date, first_payment_date) <= day
+            ),
+            None,
+        )
         if covering is None or covering.rate_type != "indexed":
             orphaned.append(day)
     return orphaned
@@ -184,7 +201,11 @@ async def replace_periods(
         return None
     rows = _period_rows(account, workspace_id, data)
     overrides = await _overrides(session, account_id, workspace_id)
-    orphaned = _orphaned([override.effective_date for override in overrides], rows)
+    orphaned = _orphaned(
+        [override.effective_date for override in overrides],
+        rows,
+        account.loan_first_payment_date,
+    )
     if orphaned:
         listed = ", ".join(day.isoformat() for day in orphaned)
         raise ValueError(
@@ -227,14 +248,17 @@ async def replace_overrides(
     Each override must fall in an indexed period: on or after its start and
     before the next period's. Raises ValueError, writing nothing, otherwise.
     """
-    if await _loan(session, account_id, workspace_id) is None:
+    account = await _loan(session, account_id, workspace_id)
+    if account is None:
         return None
     days = [override.effective_date for override in data.overrides]
     duplicates = sorted({day for day in days if days.count(day) > 1})
     if duplicates:
         listed = ", ".join(day.isoformat() for day in duplicates)
         raise ValueError(f"More than one rate override on {listed}")
-    orphaned = _orphaned(days, await _periods(session, account_id, workspace_id))
+    orphaned = _orphaned(
+        days, await _periods(session, account_id, workspace_id), account.loan_first_payment_date
+    )
     if orphaned:
         listed = ", ".join(day.isoformat() for day in orphaned)
         raise ValueError(f"Rate overrides on {listed} do not fall in an indexed contract period")
@@ -279,7 +303,9 @@ def _terms(period: LoanContractPeriod) -> ContractTerms:
     )
 
 
-def _first_index_months(terms: Sequence[ContractTerms]) -> dict[str, date]:
+def _first_index_months(
+    terms: Sequence[ContractTerms], first_payment_date: date
+) -> dict[str, date]:
     """Per published index, the earliest month any of its resets reads."""
     earliest: dict[str, date] = {}
     for period in terms:
@@ -287,7 +313,7 @@ def _first_index_months(terms: Sequence[ContractTerms]) -> dict[str, date]:
         if period.rate_type != "indexed" or code not in INDEX_TENOR_MONTHS:
             continue
         # Every reset is on or after the anchor (the start by default).
-        anchor = period.reset_anchor_date or period.start_date
+        anchor = reset_anchor(period, first_payment_date)
         month = add_months(anchor.replace(day=1), -period.lookback_months)
         earliest[code] = min(month, earliest.get(code, month))
     return earliest
@@ -314,7 +340,11 @@ async def schedule_inputs(
     }
 
     index_values: dict[tuple[str, date], Decimal] = {}
-    earliest = _first_index_months(periods)
+    earliest = (
+        _first_index_months(periods, account.loan_first_payment_date)
+        if account.loan_first_payment_date is not None
+        else {}
+    )
     if earliest:
         # A value published before the earliest month still counts: a reset
         # with no value yet carries the latest one, however old.
@@ -346,11 +376,14 @@ async def schedule_inputs(
     return periods, index_values, overrides, []
 
 
-def next_reset_date(terms: Sequence[ContractTerms], today: date, last_due: date) -> Optional[date]:
+def next_reset_date(
+    terms: Sequence[ContractTerms], today: date, last_due: date, first_payment_date: date
+) -> Optional[date]:
     """The first date on or after ``today`` (and by ``last_due``) an indexed rate is set.
 
     That is an indexed period's start, or a reset inside it counted every
-    ``reset_months`` (the tenor by default) from its anchor.
+    ``reset_months`` (the tenor by default) from its anchor. The rate set
+    there is charged from the instalment after it (``loan_schedule.interest_start``).
     """
     ordered = sorted(terms, key=lambda period: period.start_date)
     for position, period in enumerate(ordered):
@@ -360,8 +393,8 @@ def next_reset_date(terms: Sequence[ContractTerms], today: date, last_due: date)
         every = period.reset_months or INDEX_TENOR_MONTHS.get(period.index_code or "")
         if every is None:
             continue
-        anchor = period.reset_anchor_date or period.start_date
-        candidate = period.start_date
+        anchor = reset_anchor(period, first_payment_date)
+        candidate = period_start(period.start_date, first_payment_date)
         step = 0
         while candidate < today:
             step += 1

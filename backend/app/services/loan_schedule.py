@@ -130,7 +130,11 @@ _EMPTY: Mapping = MappingProxyType({})
 
 @dataclass(frozen=True)
 class ContractTerms:
-    """Terms that apply to instalments due on or after ``start_date``."""
+    """Terms for the interest periods that start on or after ``start_date``.
+
+    A period that starts on the first payment date covers the loan from its
+    start (``effective_start``).
+    """
 
     start_date: date
     rate_type: str
@@ -186,13 +190,57 @@ def _latest_reset(anchor: date, every: int, due: date) -> date:
     return reset
 
 
+def interest_start(first_payment_date: date, number: int) -> date:
+    """When instalment ``number``'s interest period starts.
+
+    The previous instalment's due date; for instalment 1, the loan's start, a
+    month before its first payment. A rate is set at the start of a period, so
+    the instalment due on a reset date closes the period before it, at the
+    rate before it.
+    """
+    return add_months(first_payment_date, number - 2)
+
+
+def period_start(start_date: date, first_payment_date: Optional[date]) -> date:
+    """When a contract period starting on ``start_date`` starts applying.
+
+    Its start date, except that a period starting on the first payment date
+    (none may start earlier) covers the loan from its start.
+    """
+    if first_payment_date is not None and start_date <= first_payment_date:
+        return interest_start(first_payment_date, 1)
+    return start_date
+
+
+def effective_start(terms: ContractTerms, first_payment_date: date) -> date:
+    """When ``terms`` start applying (``period_start``)."""
+    return period_start(terms.start_date, first_payment_date)
+
+
+def reset_anchor(terms: ContractTerms, first_payment_date: date) -> date:
+    """The date an indexed period's resets are counted from."""
+    return terms.reset_anchor_date or effective_start(terms, first_payment_date)
+
+
+def terms_in_force(
+    periods: Sequence[ContractTerms], day: date, first_payment_date: date
+) -> Optional[ContractTerms]:
+    """The period in force on ``day``; None before the first one."""
+    ordered = sorted(periods, key=lambda terms: terms.start_date)
+    return next(
+        (p for p in reversed(ordered) if effective_start(p, first_payment_date) <= day), None
+    )
+
+
 def _resolve_rate(
     terms: ContractTerms,
-    due: date,
+    day: date,
+    first_payment_date: date,
     index_values: Mapping[tuple[str, date], Decimal],
     known_months: Mapping[str, list[date]],
     overrides: Mapping[date, Decimal],
 ) -> Union[_Rate, _Missing]:
+    """The rate in force on ``day``, the start of an instalment's interest period."""
     if terms.rate_type != "indexed":
         if terms.fixed_rate is None or terms.rate_period is None:
             raise ValueError(f"fixed period from {terms.start_date} has no rate")
@@ -206,10 +254,11 @@ def _resolve_rate(
         if code not in INDEX_TENOR_MONTHS:
             raise ValueError(f"{code} period from {terms.start_date} needs reset_months")
         every = INDEX_TENOR_MONTHS[code]
-    reset = _latest_reset(terms.reset_anchor_date or terms.start_date, every, due)
+    start = effective_start(terms, first_payment_date)
+    reset = _latest_reset(reset_anchor(terms, first_payment_date), every, day)
 
     # An override applies from its date until the next reset or override.
-    in_period = [day for day in overrides if terms.start_date <= day <= due]
+    in_period = [when for when in overrides if start <= when <= day]
     latest_override = max(in_period) if in_period else None
     if latest_override is not None and latest_override >= reset:
         return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, False)
@@ -219,7 +268,7 @@ def _resolve_rate(
     value = index_values.get((code, month))
     # A reset counted from an earlier anchor may fall before the period, but an
     # override for it can only be dated from the period's start: report that.
-    enterable = max(reset, terms.start_date)
+    enterable = max(reset, start)
     projected = False
     if value is None:
         if months and month > months[-1]:
@@ -293,6 +342,10 @@ def build_timeline(
     or the principal part (sac) from the balance still owed over the months
     left whenever the period or the rate changes, or a repayment lowers the
     payment. Interest stays monthly (no pro-rata inside a month).
+
+    Each instalment takes the terms and the rate in force when its interest
+    period starts, the month before its due date (``interest_start``): a reset
+    on a due date is first charged by the instalment after it, as lenders do.
     """
     if not periods and not early_repayments:
         if rate_percent is None or rate_period is None:
@@ -345,7 +398,10 @@ def build_timeline(
             if balance <= 0:
                 break
 
-        period = next((p for p in reversed(ordered) if p.start_date <= due), None)
+        # The terms, and the rate, in force when this instalment's interest
+        # period starts.
+        starts = interest_start(first_payment_date, number)
+        period = terms_in_force(ordered, starts, first_payment_date)
         if period is not None and period is not period_now:
             # A renegotiation may set a new maturity or method from here on.
             maturity = period.term_end_date or maturity
@@ -357,7 +413,9 @@ def build_timeline(
                 raise ValueError(f"no rate for instalment {number}")
             resolved: Union[_Rate, _Missing] = _Rate(Decimal(rate_percent), rate_period, False)
         else:
-            resolved = _resolve_rate(period, due, index_values, known_months, overrides)
+            resolved = _resolve_rate(
+                period, starts, first_payment_date, index_values, known_months, overrides
+            )
             if isinstance(resolved, _Missing):
                 if not (resolved.carry and period in missed_periods):
                     missing.add(resolved.reset)

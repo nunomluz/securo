@@ -14,7 +14,11 @@ IndexCode = Literal["EURIBOR_1M", "EURIBOR_3M", "EURIBOR_6M", "EURIBOR_12M", "CU
 
 
 class LoanContractPeriodInput(BaseModel):
-    """Terms that apply to the instalments due on or after ``start_date``.
+    """Terms for the interest periods that start on or after ``start_date``.
+
+    An instalment pays interest for the month before its due date, so a period
+    starting on a due date applies from the next instalment. A period starting
+    on the first payment date covers the loan from its start, a month earlier.
 
     A fixed period sets ``fixed_rate`` and ``rate_period``; an indexed one sets
     ``index_code`` and ``spread`` and quotes a nominal yearly rate. How the
@@ -61,7 +65,10 @@ class LoanContractPeriodsReplace(BaseModel):
 
 
 class LoanRateOverrideInput(BaseModel):
-    """The total rate (percent, nominal yearly) the lender charged from a date."""
+    """The total rate (percent, nominal yearly) the lender charged from a date.
+
+    It applies to the interest periods that start on or after that date.
+    """
 
     effective_date: date
     rate: Decimal = Field(ge=-100, le=100)

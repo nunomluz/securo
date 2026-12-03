@@ -14,6 +14,8 @@ A loan's terms are a timeline. `loan_contract_periods` holds the periods (a star
 
 The schedule is rebuilt from the timeline whenever it is read, in `backend/app/services/loan_schedule.py`; nothing stores the resulting instalments. `backend/app/services/loan_terms_service.py` replaces a loan's whole set of periods, or of overrides, in one call and validates the set as a whole. A loan with no periods delegates to `build_schedule` with the account's own terms, so plain loans give the schedule they always gave.
 
+An instalment pays interest for the month before its due date, and takes the terms and rate in force when that month starts. A period, a reset or an override dated on a due date is first charged by the instalment after it, which is how lenders bill a new rate. A period dated on the first payment date covers the loan from its start, a month before; an indexed one counts its resets from there.
+
 Routes: `GET|PUT /api/accounts/{id}/loan-periods`, `GET|PUT /api/accounts/{id}/loan-rate-overrides` (writes behind `current_writable_workspace`, an invalid set is a 422), and `GET /api/reference-rates?index_code=` (read only, open to any access token like the other reference data).
 
 ## Consequences

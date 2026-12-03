@@ -118,7 +118,7 @@ def test_a_variable_loan_resets_its_rate_every_tenor():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed()],
-        index_values=_euribor_6m(m2024_12="2.600", m2025_06="2.100"),
+        index_values=_euribor_6m(m2024_11="2.600", m2025_05="2.100"),
     )
 
     rows = timeline.installments
@@ -132,7 +132,8 @@ def test_a_variable_loan_resets_its_rate_every_tenor():
 
 
 def test_a_mixed_loan_turns_variable_after_the_fixed_years():
-    variable_from = add_months(FIRST, 24)
+    # Fixed for the 24 instalments that end on this date, then variable.
+    variable_from = add_months(FIRST, 23)
     contract: dict[str, Any] = dict(
         principal=Decimal("200000"),
         rate_percent=Decimal("3"),
@@ -144,7 +145,7 @@ def test_a_mixed_loan_turns_variable_after_the_fixed_years():
     timeline = build_timeline(
         **contract,
         periods=[_indexed(variable_from, code="EURIBOR_12M")],
-        index_values={("EURIBOR_12M", date(2026, 12, 1)): Decimal("2.500")},
+        index_values={("EURIBOR_12M", date(2026, 11, 1)): Decimal("2.500")},
     )
 
     rows = timeline.installments
@@ -153,7 +154,8 @@ def test_a_mixed_loan_turns_variable_after_the_fixed_years():
     assert [(row.payment, row.balance) for row in rows[:24]] == [
         (row.payment, row.balance) for row in fixed[:24]
     ]
-    assert rows[24].due_date == variable_from
+    assert rows[23].due_date == variable_from
+    assert rows[24].due_date == add_months(variable_from, 1)
     assert rows[24].rate == Decimal("3.500")
     assert len({row.payment for row in rows[:24]}) == 1
     assert len({row.payment for row in rows[24:-1]}) == 1
@@ -223,7 +225,7 @@ def test_a_negative_index_is_floored_at_zero_unless_disabled(floor: bool, expect
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed(spread="0.300", floor=floor)],
-        index_values=_euribor_6m(m2024_12="-0.500"),
+        index_values=_euribor_6m(m2024_11="-0.500"),
     )
 
     assert timeline.installments[0].rate == expected
@@ -238,10 +240,11 @@ def test_lookback_picks_the_month_counted_back_from_the_reset():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed(lookback=2)],
-        index_values=_euribor_6m(m2024_11="3.000", m2024_12="2.000"),
+        index_values=_euribor_6m(m2024_10="3.000", m2024_11="2.000"),
     )
 
-    # The January reset with a two-month lookback reads November's average.
+    # The first reset, at the loan's start in December, reads October's
+    # average with a two-month lookback.
     assert timeline.installments[0].rate == Decimal("4.000")
 
 
@@ -260,10 +263,11 @@ def test_resets_follow_the_anchor_date():
 
     by_due = {row.due_date: row.rate for row in timeline.installments}
     assert timeline.missing_rates == []
-    assert by_due[date(2025, 2, 15)] == Decimal("5")
-    assert by_due[date(2025, 3, 15)] == Decimal("4.000")
+    # March's instalment closes February's period, before the contract period.
+    assert by_due[date(2025, 3, 15)] == Decimal("5")
     assert by_due[date(2025, 4, 15)] == Decimal("4.000")
-    assert by_due[date(2025, 5, 15)] == Decimal("3.000")
+    assert by_due[date(2025, 5, 15)] == Decimal("4.000")
+    assert by_due[date(2025, 6, 15)] == Decimal("3.000")
 
 
 def test_an_override_wins_from_its_date_until_the_next_reset():
@@ -275,8 +279,9 @@ def test_an_override_wins_from_its_date_until_the_next_reset():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed()],
-        index_values=_euribor_6m(m2024_12="2.600", m2025_06="2.100"),
-        overrides={date(2025, 3, 1): Decimal("5.000")},
+        index_values=_euribor_6m(m2024_11="2.600", m2025_05="2.100"),
+        # Charged from the period that starts on Feb 15: instalment 3 on.
+        overrides={date(2025, 2, 1): Decimal("5.000")},
     )
 
     rates = [row.rate for row in timeline.installments[:8]]
@@ -293,7 +298,8 @@ def test_a_custom_index_uses_only_overrides_and_carries_the_last_one():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed(code="CUSTOM", spread="0", reset_months=12)],
-        overrides={FIRST: Decimal("4.000")},
+        # The first reset is the loan's start, a month before its first payment.
+        overrides={add_months(FIRST, -1): Decimal("4.000")},
     )
 
     rows = timeline.installments
@@ -313,7 +319,7 @@ def test_future_resets_carry_the_latest_known_value_and_are_flagged():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed()],
-        index_values=_euribor_6m(m2024_12="2.600", m2025_06="2.100"),
+        index_values=_euribor_6m(m2024_11="2.600", m2025_05="2.100"),
     )
 
     rows = timeline.installments
@@ -330,11 +336,11 @@ def test_a_reset_without_any_value_is_listed_as_missing():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed()],
-        # June 2025 is missing although December 2025 is known.
-        index_values=_euribor_6m(m2024_12="2.600", m2025_12="2.100"),
+        # May 2025 is missing although November 2025 is known.
+        index_values=_euribor_6m(m2024_11="2.600", m2025_11="2.100"),
     )
 
-    assert timeline.missing_rates == [date(2025, 7, 15)]
+    assert timeline.missing_rates == [date(2025, 6, 15)]
     assert timeline.installments == []
 
 
@@ -351,7 +357,8 @@ def test_a_custom_index_without_overrides_lists_only_the_reset_that_needs_one():
         periods=[_indexed(code="CUSTOM", spread="0", reset_months=12)],
     )
 
-    assert timeline.missing_rates == [FIRST]
+    # The first reset is the loan's start, a month before its first payment.
+    assert timeline.missing_rates == [add_months(FIRST, -1)]
     assert timeline.installments == []
 
 
@@ -384,11 +391,14 @@ def test_a_missing_reset_before_its_period_is_listed_at_the_period_start():
 
     resolved = build({date(2025, 3, 15): Decimal("4.000")})
     assert resolved.missing_rates == []
-    assert resolved.installments[2].rate == Decimal("4.000")
+    # April's instalment is the first whose period starts in the contract period.
+    assert resolved.installments[2].rate == Decimal("5")
+    assert resolved.installments[3].rate == Decimal("4.000")
 
 
 def test_a_renegotiation_can_move_the_maturity_and_the_method():
-    renegotiated = add_months(FIRST, 12)
+    # From the period instalment 12 starts: instalment 13 is the first on it.
+    renegotiated = add_months(FIRST, 11)
     new_maturity = date(2030, 12, 15)
     timeline = build_timeline(
         principal=Decimal("60000"),
@@ -432,7 +442,7 @@ def test_summary_uses_the_instalment_in_force():
         first_payment_date=FIRST,
         method="price",
         periods=[_indexed()],
-        index_values=_euribor_6m(m2024_12="4.600", m2025_06="0.100"),
+        index_values=_euribor_6m(m2024_11="4.600", m2025_05="0.100"),
     )
     rows = timeline.installments
     today = date(2025, 7, 1)
@@ -450,3 +460,69 @@ def test_summary_uses_the_instalment_in_force():
     assert summary.projected_payoff_date == summary.payoff_date
     assert first_payment.projected_payoff_date is not None
     assert first_payment.projected_payoff_date < summary.payoff_date
+
+
+# A rate is set at the start of an interest period: the instalment due on a
+# reset date closes the period before it, at the rate before it.
+_SWITCH = add_months(FIRST, 23)  # the due date of instalment 24
+
+
+def _fixed_then_euribor(overrides: Optional[dict[date, Decimal]] = None) -> list[Installment]:
+    return build_timeline(
+        principal=Decimal("150000"),
+        rate_percent=Decimal("3.75"),
+        rate_period="yearly_nominal",
+        term_months=360,
+        first_payment_date=FIRST,
+        method="price",
+        periods=[_indexed(_SWITCH)],
+        index_values=_euribor_6m(m2026_11="2.000", m2027_05="2.500"),
+        overrides=overrides or {},
+    ).installments
+
+
+def test_the_instalment_due_when_a_period_starts_keeps_the_rate_before_it():
+    rows = _fixed_then_euribor()
+
+    assert rows[23].due_date == _SWITCH
+    assert rows[23].rate == Decimal("3.75")
+    assert rows[24].rate == Decimal("3.000000")
+    # The payment changes with the rate, not an instalment before it.
+    assert rows[23].payment == rows[22].payment
+    assert rows[24].payment != rows[23].payment
+
+
+def test_the_instalment_due_on_a_reset_date_keeps_the_rate_before_it():
+    rows = _fixed_then_euribor()
+    reset = add_months(_SWITCH, 6)
+
+    assert rows[29].due_date == reset
+    assert rows[29].rate == Decimal("3.000000")
+    assert rows[30].rate == Decimal("3.500000")
+
+
+def test_a_lender_rate_on_a_reset_date_applies_from_the_next_instalment():
+    reset = add_months(_SWITCH, 6)
+    rows = _fixed_then_euribor({reset: Decimal("2.9")})
+
+    assert rows[29].rate == Decimal("3.000000")
+    assert rows[30].rate == Decimal("2.9")
+
+
+def test_a_period_from_the_first_payment_covers_the_loan_from_its_start():
+    # The loan starts a month before its first payment: that is the first
+    # reset, read from the month before it, and six instalments follow at
+    # that rate before the next one.
+    rows = build_timeline(
+        principal=Decimal("150000"),
+        rate_percent=None,
+        rate_period=None,
+        term_months=360,
+        first_payment_date=FIRST,
+        method="price",
+        periods=[_indexed(FIRST)],
+        index_values=_euribor_6m(m2024_11="3.000", m2025_05="2.000"),
+    ).installments
+
+    assert [row.rate for row in rows[:6]] == [Decimal("4.000000")] * 6
+    assert rows[6].rate == Decimal("3.000000")
