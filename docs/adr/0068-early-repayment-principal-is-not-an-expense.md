@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-23
-- Origin: feat/variable-rate-loans
+- Origin: early repayments of a mortgage, recorded from the transaction that paid them
 - Extends: [0011](0011-logic-lives-in-services.md)
 
 ## Context
