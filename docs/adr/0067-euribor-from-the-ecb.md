@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-23
-- Origin: feat/variable-rate-loans
+- Origin: loans indexed to Euribor, whose rate should follow the published index without typing it in
 - Extends: [0016](0016-outbound-calls-and-no-telemetry.md)
 
 ## Context
