@@ -604,8 +604,9 @@ async def test_a_projected_rate_is_not_used(
         loan,
         {"start_date": FIRST, "rate_type": "indexed", "index_code": "EURIBOR_12M", "spread": "1"},
     )
-    # The reset on 2024-01-01 reads December 2023, not published yet.
-    await _publish(session, "EURIBOR_12M", {date(2023, 11, 1): "2.5"})
+    # The loan starts on 2023-12-01, a month before its first payment: that
+    # reset reads November 2023, not published yet.
+    await _publish(session, "EURIBOR_12M", {date(2023, 10, 1): "2.5"})
     await _rule(session, test_user, test_workspace, loan.id)
     payment = await _payment(session, checking, day=date(2024, 1, 3))
     suggestion = await mortgage_service.suggest_payment_split(
@@ -635,7 +636,8 @@ async def test_an_estimated_fixing_rate_is_not_used(
             "index_method": "fixing",
         },
     )
-    await _publish(session, "EURIBOR_12M", {date(2024, 1, 1): "2.5"})
+    # The reset on 2023-12-01, when the loan starts, reads that month's value.
+    await _publish(session, "EURIBOR_12M", {date(2023, 12, 1): "2.5"})
     await _rule(session, test_user, test_workspace, loan.id)
     payment = await _payment(session, checking, day=date(2024, 1, 3))
     suggestion = await mortgage_service.suggest_payment_split(

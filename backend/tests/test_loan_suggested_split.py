@@ -20,8 +20,9 @@ from app.services import account_service, loan_terms_service, mortgage_service
 from app.services.mortgage_service import SuggestedSplit
 
 FIRST = date(2024, 1, 1)
-# The fixed period that takes the loan from 2% to 3.5% a year.
-STEP_UP = date(2024, 5, 1)
+# The fixed period that takes the loan from 2% to 3.5% a year: from the
+# interest period that starts on Apr 1, so the instalment of May 1 on.
+STEP_UP = date(2024, 4, 1)
 
 
 async def _loan(
@@ -306,8 +307,8 @@ async def test_a_projected_rate_is_suggested_but_not_confirmed(
         loan,
         {"start_date": FIRST, "rate_type": "indexed", "index_code": "EURIBOR_12M", "spread": "1"},
     )
-    # The reset on 2024-01-01 reads December 2023, not published yet.
-    await _publish(session, "EURIBOR_12M", {date(2023, 11, 1): "2.5"})
+    # The first reset, at the loan's start on Dec 1, reads November: not out yet.
+    await _publish(session, "EURIBOR_12M", {date(2023, 10, 1): "2.5"})
 
     split = await _suggest(session, loan, date(2024, 1, 3), "600.00")
 
@@ -333,7 +334,8 @@ async def test_an_estimated_fixing_rate_is_suggested_but_not_confirmed(
             "index_method": "fixing",
         },
     )
-    await _publish(session, "EURIBOR_12M", {date(2024, 1, 1): "2.5"})
+    # A fixing at the loan's start on Dec 1 reads December's average.
+    await _publish(session, "EURIBOR_12M", {date(2023, 12, 1): "2.5"})
 
     split = await _suggest(session, loan, date(2024, 1, 3), "600.00")
 
@@ -357,6 +359,35 @@ async def test_a_single_rate_loan_uses_the_accounts_rate(
     assert (split.rate, split.rate_period) == (Decimal("3.5"), "yearly_nominal")
     assert split.interest == Decimal("291.67")
     assert split.rate_confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_a_late_payment_after_a_reset_pays_the_rate_before_it(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    # 2% a year until Euribor plus 1 from 2024-06-01, reset every 6 months.
+    loan = await _loan(session, test_user, test_workspace)
+    await _periods(
+        session,
+        loan,
+        {"start_date": date(2024, 6, 1), "rate_type": "indexed", "index_code": "EURIBOR_6M", "spread": "1"},
+    )
+    await _publish(session, "EURIBOR_6M", {date(2024, 5, 1): "2", date(2024, 11, 1): "3"})
+
+    # The instalments due on 2024-06-01 and 2024-12-01, the resets, pay for the
+    # month before them at the rate before them, even paid two days late.
+    splits = {
+        day: await _suggest(session, loan, day, "600.00")
+        for day in (date(2024, 6, 3), date(2024, 7, 1), date(2024, 12, 3), date(2025, 1, 2))
+    }
+
+    assert {day: (s.due_date, s.rate, s.interest) for day, s in splits.items() if s is not None} == {
+        date(2024, 6, 3): (date(2024, 6, 1), Decimal("2"), Decimal("166.67")),
+        date(2024, 7, 1): (date(2024, 7, 1), Decimal("3"), Decimal("250.00")),
+        date(2024, 12, 3): (date(2024, 12, 1), Decimal("3"), Decimal("250.00")),
+        date(2025, 1, 2): (date(2025, 1, 1), Decimal("4"), Decimal("333.33")),
+    }
+    assert all(s is not None and s.rate_confirmed for s in splits.values())
 
 
 # --- Route -------------------------------------------------------------------

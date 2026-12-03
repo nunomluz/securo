@@ -2165,10 +2165,11 @@ async def get_loan_schedule(
         current_rate = origin_rate
         current_rate_period = origin_rate_period
         method_now = method
-        first_payment = account["loan_first_payment_date"]
+        first_payment = loan.loan_first_payment_date
         if current is not None:
             current_rate = current.rate if current.rate is not None else origin_rate
             current_rate_period = current.rate_period or origin_rate_period
+            assert first_payment is not None  # a computed schedule has one
             starts = loan_schedule.interest_start(first_payment, current.number)
             for period in sorted(periods, key=lambda terms: terms.start_date):
                 if (
@@ -2189,7 +2190,7 @@ async def get_loan_schedule(
             current=current,
             early_repayments=rows.early_repayments,
         )
-        if schedule:
+        if schedule and first_payment is not None:
             next_reset = loan_terms_service.next_reset_date(
                 periods,
                 today,

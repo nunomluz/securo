@@ -548,9 +548,9 @@ def test_a_shorter_term_survives_later_resets():
         ).installments
 
     # Without a later change of rate the shorter term is plain to see...
-    steady = build(_euribor_6m(m2024_12="3.000"))
-    # ...and the resets of July and January must not stretch it back out.
-    reset = build(_euribor_6m(m2024_12="3.000", m2025_06="2.000", m2025_12="2.500"))
+    steady = build(_euribor_6m(m2024_11="3.000"))
+    # ...and the resets of June and December must not stretch it back out.
+    reset = build(_euribor_6m(m2024_11="3.000", m2025_05="2.000", m2025_11="2.500"))
 
     assert steady[-1].due_date < add_months(FIRST, 359)
     assert reset[-1].due_date == steady[-1].due_date
@@ -647,7 +647,8 @@ def test_sac_reduce_term_leaves_the_rounding_cents_to_the_last_instalment():
 
 
 def test_reduce_term_on_a_switch_to_sac_keeps_the_new_principal_part():
-    switch = add_months(FIRST, 12)
+    # From the period instalment 12 starts: instalment 13 is the first in sac.
+    switch = add_months(FIRST, 11)
     contract: dict[str, Any] = dict(
         principal=Decimal("60000"),
         rate_percent=Decimal("3"),
