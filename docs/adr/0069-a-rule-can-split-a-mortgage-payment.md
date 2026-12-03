@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-25
-- Origin: feat/variable-rate-loans
+- Origin: splitting each imported mortgage payment into interest and principal by hand
 - Extends: [0011](0011-logic-lives-in-services.md), [0066](0066-loan-contract-periods.md)
 
 ## Context
