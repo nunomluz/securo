@@ -27,7 +27,13 @@ from app.schemas.account import (
     AccountUpdate,
     CreditCardBillRead,
 )
-from app.services import account_service
+from app.schemas.loan_terms import (
+    LoanContractPeriodRead,
+    LoanContractPeriodsReplace,
+    LoanRateOverrideRead,
+    LoanRateOverridesReplace,
+)
+from app.services import account_service, loan_terms_service
 from app.services.fx_rate_service import _resolve_rate
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
@@ -230,6 +236,62 @@ async def adjust_loan_balance(
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
     return result
+
+
+@router.get("/{account_id}/loan-periods", response_model=list[LoanContractPeriodRead])
+async def list_loan_periods(
+    account_id: uuid.UUID,
+    ctx: WorkspaceContext = Depends(current_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    periods = await loan_terms_service.list_periods(session, account_id, ctx.workspace.id)
+    if periods is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    return periods
+
+
+@router.put("/{account_id}/loan-periods", response_model=list[LoanContractPeriodRead])
+async def replace_loan_periods(
+    account_id: uuid.UUID,
+    data: LoanContractPeriodsReplace,
+    ctx: WorkspaceContext = Depends(current_writable_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    try:
+        periods = await loan_terms_service.replace_periods(session, account_id, ctx.workspace.id, data)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
+    if periods is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    return periods
+
+
+@router.get("/{account_id}/loan-rate-overrides", response_model=list[LoanRateOverrideRead])
+async def list_loan_rate_overrides(
+    account_id: uuid.UUID,
+    ctx: WorkspaceContext = Depends(current_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    overrides = await loan_terms_service.list_overrides(session, account_id, ctx.workspace.id)
+    if overrides is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    return overrides
+
+
+@router.put("/{account_id}/loan-rate-overrides", response_model=list[LoanRateOverrideRead])
+async def replace_loan_rate_overrides(
+    account_id: uuid.UUID,
+    data: LoanRateOverridesReplace,
+    ctx: WorkspaceContext = Depends(current_writable_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    try:
+        overrides = await loan_terms_service.replace_overrides(session, account_id, ctx.workspace.id, data)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
+    if overrides is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    return overrides
 
 
 @router.get("/{account_id}/linked-cards", response_model=list[AccountCardRead])

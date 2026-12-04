@@ -2884,6 +2884,11 @@ export interface LoanInstallment {
   interest: number
   principal: number
   balance: number
+  /** Percent the instalment was charged at, in `rate_period` terms. */
+  rate?: number | string | null
+  rate_period?: LoanRatePeriod | null
+  /** True when the rate is a projection from the last known index value. */
+  projected_rate?: boolean
 }
 
 /** The lender's balance on a date, sent to bring a loan's ledger in line. */
@@ -2920,6 +2925,46 @@ export interface LoanSchedule {
   projected_payoff_date: string | null
   paid_off: boolean
   installments: LoanInstallment[]
+  current_rate?: number | string | null
+  current_rate_period?: LoanRatePeriod | null
+  next_reset_date?: string | null
+  /** Reset dates with no index value yet; the schedule is not configured while any remain. */
+  missing_rates?: string[]
+}
+
+export type LoanRateType = 'fixed' | 'indexed'
+export type LoanIndexCode = 'EURIBOR_1M' | 'EURIBOR_3M' | 'EURIBOR_6M' | 'EURIBOR_12M' | 'CUSTOM'
+
+/**
+ * Terms for the interest periods that start on or after `start_date`. An
+ * instalment pays interest for the month before its due date, so a period
+ * starting on a due date applies from the next instalment; one starting on the
+ * first payment date covers the loan from its start, a month earlier.
+ */
+export interface LoanContractPeriod {
+  start_date: string
+  rate_type: LoanRateType
+  fixed_rate?: number | string | null
+  rate_period?: LoanRatePeriod | null
+  index_code?: LoanIndexCode | null
+  spread?: number | string | null
+  reset_months?: number | null
+  lookback_months?: number
+  floor_at_zero?: boolean
+  reset_anchor_date?: string | null
+  term_end_date?: string | null
+  amortization?: LoanAmortization | null
+}
+
+/** The total rate (percent, nominal yearly) the lender charged from a date. */
+export interface LoanRateOverride {
+  effective_date: string
+  rate: number | string
+}
+
+export interface ReferenceRate {
+  period: string
+  value: number | string
 }
 
 /**

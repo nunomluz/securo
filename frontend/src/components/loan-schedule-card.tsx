@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { CalendarCheck, Gauge, ListChecks, Wallet } from 'lucide-react'
+import { CalendarCheck, CalendarClock, Gauge, ListChecks, Percent, Wallet } from 'lucide-react'
 
 import { LoanBalanceDialog } from '@/components/loan-balance-dialog'
 import { Badge } from '@/components/ui/badge'
@@ -19,6 +19,11 @@ const ON_SCHEDULE_TOLERANCE = 1
  */
 function scheduleScrollTop(rowOffset: number, viewportHeight: number): number {
   return Math.max(0, Math.round(rowOffset - viewportHeight / 2))
+}
+
+/** A rate as sent by the API (number or numeric string), without trailing noise. */
+function rateText(value: number | string): string {
+  return String(Number(value))
 }
 
 /** One contract figure as a muted tile: an icon-led label over a bold value. */
@@ -100,6 +105,9 @@ export function LoanScheduleCard({
     </>
   )
 
+  const missingRates = data.missing_rates ?? []
+  // The schedule only says a rate follows an index through its projections and its gaps.
+  const hasIndexedRate = missingRates.length > 0 || data.installments.some((row) => row.projected_rate)
   if (!data.configured) {
     return (
       <div className="bg-card rounded-xl border border-border shadow-sm p-5 space-y-2 mb-6">
@@ -107,7 +115,11 @@ export function LoanScheduleCard({
           <h2 className="text-base font-bold text-foreground">{t('loans.title')}</h2>
           {adjust}
         </div>
-        <p className="text-sm text-muted-foreground">{t('loans.notConfigured')}</p>
+        <p className="text-sm text-muted-foreground">
+          {missingRates.length > 0
+            ? t('loans.missingRates', { dates: missingRates.map(day).join(', ') })
+            : t('loans.notConfigured')}
+        </p>
       </div>
     )
   }
@@ -123,6 +135,10 @@ export function LoanScheduleCard({
         ? t('loans.ahead', { amount: money(aheadBy) })
         : t('loans.behind', { amount: money(-aheadBy) })
   const statusTone = data.paid_off ? 'good' : behind ? 'bad' : aheadBy > 0 ? 'good' : 'neutral'
+
+  const hasRates = data.installments.some((row) => row.rate != null)
+  const ratePeriodLabel = (period: string | null | undefined) =>
+    period === 'monthly' ? t('loans.perMonth') : t('loans.perYear')
 
   const remaining = data.remaining_payments ?? 0
   const paid = Math.max(0, total - remaining)
@@ -202,6 +218,23 @@ export function LoanScheduleCard({
           </span>
         </Metric>
       </div>
+      {data.current_rate != null && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-5 pb-4">
+          <Metric icon={<Percent />} label={t('loans.currentRate')}>
+            <span className="text-lg font-bold tabular-nums text-foreground">
+              {rateText(data.current_rate)}% {ratePeriodLabel(data.current_rate_period)}
+            </span>
+          </Metric>
+          {/* A fixed loan never resets: no tile rather than "Next reset —". */}
+          {(data.next_reset_date || hasIndexedRate) && (
+            <Metric icon={<CalendarClock />} label={t('loans.nextReset')}>
+              <span className="text-lg font-bold tabular-nums text-foreground">
+                {data.next_reset_date ? day(data.next_reset_date) : '—'}
+              </span>
+            </Metric>
+          )}
+        </div>
+      )}
       <div className="border-t border-border px-5 py-2">
         <button
           type="button"
@@ -219,6 +252,7 @@ export function LoanScheduleCard({
               <tr>
                 <th className="px-5 py-2 text-start font-medium">#</th>
                 <th className="px-2 py-2 text-start font-medium">{t('loans.colDate')}</th>
+                {hasRates && <th className="px-2 py-2 text-end font-medium">{t('loans.colRate')}</th>}
                 <th className="px-2 py-2 text-end font-medium">{t('loans.colPayment')}</th>
                 <th className="px-2 py-2 text-end font-medium">{t('loans.colInterest')}</th>
                 <th className="px-2 py-2 text-end font-medium">{t('loans.colPrincipal')}</th>
@@ -235,6 +269,16 @@ export function LoanScheduleCard({
                 >
                   <td className="px-5 py-2">{row.number}</td>
                   <td className="px-2 py-2">{day(row.due_date)}</td>
+                  {hasRates && (
+                    <td className="px-2 py-2 text-end">
+                      {row.rate != null ? rateText(row.rate) + '% ' + ratePeriodLabel(row.rate_period) : '—'}
+                      {row.projected_rate && (
+                        <span className="ms-1 text-muted-foreground" title={t('loans.projectedHint')}>
+                          {t('loans.projectedMarker')}
+                        </span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-2 py-2 text-end">{money(row.payment)}</td>
                   <td className="px-2 py-2 text-end">{money(row.interest)}</td>
                   <td className="px-2 py-2 text-end">{money(row.principal)}</td>

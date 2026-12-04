@@ -167,3 +167,52 @@ describe('LoanScheduleCard', () => {
   })
 })
 
+
+describe('LoanScheduleCard variable rates', () => {
+  beforeEach(() => loanSchedule.mockReset())
+
+  it('lists missing reset rates', async () => {
+    loanSchedule.mockResolvedValue(
+      schedule({ configured: false, missing_rates: ['2026-04-10', '2026-07-10'], next_payment: null, installments: [] }),
+    )
+
+    renderWithProviders(<LoanScheduleCard {...props} />)
+
+    const dates = ['2026-04-10', '2026-07-10'].map((d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US'))
+    expect(await screen.findByText(t('loans.missingRates', { dates: dates.join(', ') }))).toBeInTheDocument()
+  })
+
+  it('shows no next reset for a fixed-rate loan', async () => {
+    loanSchedule.mockResolvedValue(
+      schedule({ current_rate: 3.5, current_rate_period: 'yearly_nominal', next_reset_date: null }),
+    )
+
+    renderWithProviders(<LoanScheduleCard {...props} />)
+
+    expect(await screen.findByText(t('loans.currentRate'))).toBeInTheDocument()
+    expect(screen.queryByText(t('loans.nextReset'))).not.toBeInTheDocument()
+  })
+
+  it('marks projected rates', async () => {
+    loanSchedule.mockResolvedValue(
+      schedule({
+        current_rate: 3.5,
+        current_rate_period: 'yearly_nominal',
+        next_reset_date: '2026-04-10',
+        installments: installments.map((row) => ({
+          ...row,
+          rate: 3.5,
+          rate_period: 'yearly_nominal' as const,
+          projected_rate: row.number === 3,
+        })),
+      }),
+    )
+
+    renderWithProviders(<LoanScheduleCard {...props} />)
+
+    expect(await screen.findByText(t('loans.currentRate'))).toBeInTheDocument()
+    expect(screen.getByText(t('loans.nextReset'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: t('loans.showSchedule') }))
+    expect(screen.getAllByText(t('loans.projectedMarker'))).toHaveLength(1)
+  })
+})

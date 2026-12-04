@@ -28,7 +28,7 @@ import {
 import { DatePickerInput } from '@/components/ui/date-picker-input'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { Account, BankConnection, InstalledPlugin, LoanAmortization, LoanRatePeriod, PluginConnection } from '@/types'
+import type { Account, BankConnection, InstalledPlugin, LoanAmortization, LoanContractPeriod, LoanIndexCode, LoanRatePeriod, PluginConnection } from '@/types'
 import { RefreshCw, TriangleAlert, Unlink, Settings } from 'lucide-react'
 import { AccountIcon, ConnectionLogo } from '@/components/account-icon'
 import { getAccountTypeConfig } from '@/lib/account-type-config'
@@ -73,6 +73,9 @@ function daysUntil(dateStr: string | null): number | null {
   today.setHours(0, 0, 0, 0)
   return Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
 }
+
+// What the API says when an account with transactions is moved to or from Loan.
+const LOAN_RETYPE_REFUSAL = 'An account with transactions cannot switch to or from a loan'
 
 export default function AccountsPage() {
   const { t, i18n } = useTranslation()
@@ -283,9 +286,27 @@ export default function AccountsPage() {
   const alreadyDisconnected = disconnectingConnection?.status === 'disconnected'
   const deletingOnDisconnect = alreadyDisconnected || deleteOnDisconnect
 
+  // A loan's Euribor terms are saved right after the account, in a second
+  // call. The account is already saved by then, so a refusal is reported
+  // without undoing it: the loan page's "Rate and terms" can set them.
+  const saveRatePeriods = async (accountId: string, periods: LoanContractPeriod[] | undefined) => {
+    if (!periods) return
+    try {
+      await accounts.replaceLoanPeriods(accountId, periods)
+    } catch (error) {
+      toast.error(`${t('accounts.loanRatePeriodsFailed')} ${extractApiError(error, t('common.error'))}`)
+    } finally {
+      queryClient.invalidateQueries({ queryKey: ['accounts', accountId, 'loan-periods'] })
+      queryClient.invalidateQueries({ queryKey: ['accounts', accountId, 'loan-schedule'] })
+    }
+  }
+
   const createMutation = useMutation({
-    mutationFn: (data: { name: string; type: string; balance?: number; currency?: string }) =>
-      accounts.create(data),
+    mutationFn: async ({ periods, ...data }: { name: string; type: string; balance?: number; currency?: string; periods?: LoanContractPeriod[] }) => {
+      const created = await accounts.create(data)
+      await saveRatePeriods(created.id, periods)
+      return created
+    },
     onSuccess: () => {
       invalidateFinancialQueries(queryClient)
       setDialogOpen(false)
@@ -297,19 +318,26 @@ export default function AccountsPage() {
   })
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, ...data }: Partial<Account> & { id: string }) =>
-      accounts.update(id, data),
+    mutationFn: async ({ id, periods, ...data }: Partial<Account> & { id: string; periods?: LoanContractPeriod[] }) => {
+      const updated = await accounts.update(id, data)
+      await saveRatePeriods(id, periods)
+      return updated
+    },
     onSuccess: () => {
       invalidateFinancialQueries(queryClient)
       setDialogOpen(false)
       setEditingAccount(null)
       toast.success(t('accounts.updated'))
     },
-    onError: (_err, variables) => {
+    onError: (err, variables) => {
       const original = editingAccount?.type
       const crossesLoan = !!original && !!variables.type && variables.type !== original
         && (variables.type === 'loan' || original === 'loan')
-      toast.error(crossesLoan ? t('accounts.loanRetypeBlocked') : t('common.error'))
+      // The refusal for an account with transactions keeps its own wording; any
+      // other (a loan's contract periods, say) is the API's, which says what to change.
+      const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      const retypeRefused = crossesLoan && (detail === undefined || detail === LOAN_RETYPE_REFUSAL)
+      toast.error(retypeRefused ? t('accounts.loanRetypeBlocked') : extractApiError(err, t('common.error')))
     },
   })
 
@@ -871,11 +899,13 @@ export default function AccountsPage() {
         open={dialogOpen}
         onClose={() => { setDialogOpen(false); setEditingAccount(null) }}
         account={editingAccount}
-        onSave={(data) => {
+        onSave={(data, ratePeriods) => {
+          // Only a loan with Euribor terms (or one cleared of them) has periods to save.
+          const periods = ratePeriods ? { periods: ratePeriods } : {}
           if (editingAccount) {
-            updateMutation.mutate({ id: editingAccount.id, ...data })
+            updateMutation.mutate({ id: editingAccount.id, ...data, ...periods })
           } else {
-            createMutation.mutate(data as { name: string; type: string; balance?: number; balance_date?: string; currency?: string })
+            createMutation.mutate({ ...data, ...periods } as { name: string; type: string; balance?: number; balance_date?: string; currency?: string })
           }
         }}
         loading={createMutation.isPending || updateMutation.isPending}
@@ -885,6 +915,39 @@ export default function AccountsPage() {
 }
 
 // The contract terms of a loan as the dialog edits them (inputs hold strings).
+type LoanRateType = 'fixed' | 'euribor' | 'mixed'
+type EuriborTenor = Extract<LoanIndexCode, `EURIBOR_${string}`>
+const EURIBOR_TENORS: EuriborTenor[] = ['EURIBOR_1M', 'EURIBOR_3M', 'EURIBOR_6M', 'EURIBOR_12M']
+
+// The Euribor shape a loan's saved periods have, when the dialog can edit it:
+// one indexed period on a plain tenor with nothing else set. A renegotiated or
+// overridden history is edited on the loan page.
+type RateShape = { rateType: LoanRateType; tenor: EuriborTenor; spread: string; variableFrom: string }
+
+function simpleRateShape(periods: LoanContractPeriod[], account: Account): RateShape | 'managed' | null {
+  if (periods.length === 0) return null
+  const [period] = periods
+  const plain =
+    periods.length === 1 &&
+    period.rate_type === 'indexed' &&
+    EURIBOR_TENORS.includes(period.index_code as EuriborTenor) &&
+    period.spread != null &&
+    period.reset_months == null &&
+    (period.lookback_months ?? 1) === 1 &&
+    (period.floor_at_zero ?? true) &&
+    period.reset_anchor_date == null &&
+    period.term_end_date == null &&
+    period.amortization == null
+  const first = account.loan_first_payment_date
+  if (!plain || !first) return 'managed'
+  const base = { tenor: period.index_code as EuriborTenor, spread: String(Number(period.spread)) }
+  if (period.start_date === first && account.loan_interest_rate == null) {
+    return { ...base, rateType: 'euribor', variableFrom: '' }
+  }
+  if (period.start_date > first) return { ...base, rateType: 'mixed', variableFrom: period.start_date }
+  return 'managed'
+}
+
 type LoanTermsForm = {
   kind: string
   amount: string
@@ -955,7 +1018,7 @@ export function AccountDialog({
     credit_limit?: number | null
     statement_close_day?: number | null
     payment_due_day?: number | null
-  }) => void
+  }, ratePeriods?: LoanContractPeriod[]) => void
   loading: boolean
 }) {
   const { t } = useTranslation()
@@ -992,6 +1055,50 @@ export function AccountDialog({
   const [termsOpen, setTermsOpen] = useState(() => account?.loan_original_amount != null)
   const setLoanTerm = <K extends keyof LoanTermsForm>(key: K, value: LoanTermsForm[K]) =>
     setLoanTerms((prev) => ({ ...prev, [key]: value }))
+  const [rateType, setRateType] = useState<LoanRateType>('fixed')
+  const [tenor, setTenor] = useState<EuriborTenor>('EURIBOR_12M')
+  const [spread, setSpread] = useState('')
+  const [variableFrom, setVariableFrom] = useState('')
+  // The account whose saved periods already filled the rate fields.
+  const [seededFor, setSeededFor] = useState<string | null>(null)
+  const editsLoan = !!account && account.type === 'loan'
+  const periodsQuery = useQuery({
+    queryKey: ['accounts', account?.id, 'loan-periods'],
+    queryFn: () => accounts.loanPeriods(account!.id),
+    enabled: open && editsLoan,
+  })
+  const overridesQuery = useQuery({
+    queryKey: ['accounts', account?.id, 'loan-rate-overrides'],
+    queryFn: () => accounts.loanRateOverrides(account!.id),
+    enabled: open && editsLoan,
+  })
+  // null: none saved; 'managed': a history only the loan page edits (other
+  // periods, or a rate the lender set); undefined: not known yet.
+  const savedShape: RateShape | 'managed' | null | undefined = !editsLoan
+    ? null
+    : periodsQuery.isError || overridesQuery.isError || (overridesQuery.data?.length ?? 0) > 0
+      ? 'managed'
+      : periodsQuery.data && overridesQuery.data
+        ? simpleRateShape(periodsQuery.data, account!)
+        : undefined
+  if (savedShape && savedShape !== 'managed' && seededFor !== account?.id) {
+    setSeededFor(account?.id ?? null)
+    setRateType(savedShape.rateType)
+    setTenor(savedShape.tenor)
+    setSpread(savedShape.spread)
+    setVariableFrom(savedShape.variableFrom)
+  }
+  const ratesManaged = savedShape === 'managed'
+  const spreadValue = spread.trim() === '' ? NaN : Number(spread)
+  const ratePeriodsStart = rateType === 'euribor' ? loanTerms.firstPayment : variableFrom
+  const rateHint: string | null = ratesManaged || type !== 'loan' || rateType === 'fixed'
+    ? null
+    : rateType === 'euribor'
+      ? !loanTerms.firstPayment || !Number.isFinite(spreadValue) ? 'accounts.loanRateHintEuribor' : null
+      : loanTerms.rate.trim() === '' || !loanTerms.firstPayment || !variableFrom
+          || variableFrom <= loanTerms.firstPayment || !Number.isFinite(spreadValue)
+        ? 'accounts.loanRateHintMixed'
+        : null
 
   const properties = (assetsList ?? []).filter((asset) => LOAN_COLLATERAL_TYPES.includes(asset.type))
   // Send the link the select shows: a saved id that is no longer a listed
@@ -1017,6 +1124,11 @@ export function AccountDialog({
     setSecuredAssetId(account?.secured_asset_id ?? '')
     setLoanTerms(loanTermsFrom(account, account?.currency ?? userCurrency))
     setTermsOpen(account?.loan_original_amount != null)
+    setRateType('fixed')
+    setTenor('EURIBOR_12M')
+    setSpread('')
+    setVariableFrom('')
+    setSeededFor(null)
   }
   // A changed balance defaults to today in the workspace, once its timezone is known.
   const autoBalanceDate = !!account && !balanceDatePicked && !!timeZone
@@ -1056,7 +1168,23 @@ export function AccountDialog({
             const isConnected = !!account?.connection_id
             // Editing: only move the opening balance when the date was changed.
             const dateChanged = !account || effectiveBalanceDate !== formSource?.balanceDate
-            onSave({
+            // Euribor terms go to the loan's periods; only what changed is sent.
+            let ratePeriods: LoanContractPeriod[] | undefined
+            if (type === 'loan' && !ratesManaged) {
+              const saved = savedShape || null
+              if (rateType === 'fixed') {
+                if (saved) ratePeriods = []
+              } else {
+                const start = ratePeriodsStart
+                const unchanged = saved && saved.rateType === rateType && saved.tenor === tenor
+                  && Number(saved.spread) === spreadValue
+                  && (rateType === 'mixed' ? saved.variableFrom === variableFrom : account?.loan_first_payment_date === start)
+                if (!unchanged) {
+                  ratePeriods = [{ start_date: start, rate_type: 'indexed', index_code: tenor, spread: spreadValue }]
+                }
+              }
+            }
+            const data = {
               ...(!isConnected && {
                 name,
                 balance: parseFloat(balance),
@@ -1067,6 +1195,7 @@ export function AccountDialog({
               ...(type === 'loan' && {
                 secured_asset_id: securedAssetIsListed ? securedAssetId : null,
                 ...loanTermsPayload(loanTerms),
+                ...(rateType === 'euribor' && !ratesManaged && { loan_interest_rate: null }),
               }),
               display_name: displayName.trim() || null,
               ...(isCC && {
@@ -1074,7 +1203,10 @@ export function AccountDialog({
                 statement_close_day: parseDay(statementCloseDay),
                 payment_due_day: parseDay(paymentDueDay),
               }),
-            })
+            }
+            // The fixed-rate path hands over the account alone, as before.
+            if (ratePeriods) onSave(data, ratePeriods)
+            else onSave(data)
           }}
           className="space-y-4"
         >
@@ -1195,6 +1327,24 @@ export function AccountDialog({
               >
                 <summary className="cursor-pointer text-sm font-medium">{t('accounts.loanTerms')}</summary>
                 <div className="grid grid-cols-2 gap-3 pt-3">
+                  <div className="space-y-1 col-span-2">
+                    <Label htmlFor="loan-rate-type">{t('accounts.loanRateType')}</Label>
+                    {ratesManaged ? (
+                      <p id="loan-rate-type" className="text-xs text-muted-foreground">{t('accounts.loanRateManaged')}</p>
+                    ) : (
+                      <select
+                        id="loan-rate-type"
+                        className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                        value={rateType}
+                        disabled={savedShape === undefined}
+                        onChange={(e) => setRateType(e.target.value as LoanRateType)}
+                      >
+                        <option value="fixed">{t('accounts.loanRateTypes.fixed')}</option>
+                        <option value="euribor">{t('accounts.loanRateTypes.euribor')}</option>
+                        <option value="mixed">{t('accounts.loanRateTypes.mixed')}</option>
+                      </select>
+                    )}
+                  </div>
                   <div className="space-y-1">
                     <Label>{t('accounts.loanKind')}</Label>
                     <select className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary" value={loanTerms.kind} onChange={(e) => setLoanTerm('kind', e.target.value)}>
@@ -1205,13 +1355,16 @@ export function AccountDialog({
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <Label>{t('accounts.loanOriginalAmount')}</Label>
-                    <Input type="number" step="0.01" min="0.01" value={loanTerms.amount} onChange={(e) => setLoanTerm('amount', e.target.value)} />
+                    <Label htmlFor="loan-original-amount">{t('accounts.loanOriginalAmount')}</Label>
+                    <Input id="loan-original-amount" type="number" step="0.01" min="0.01" value={loanTerms.amount} onChange={(e) => setLoanTerm('amount', e.target.value)} />
                   </div>
-                  <div className="space-y-1">
-                    <Label>{t('accounts.loanInterestRate')}</Label>
-                    <Input type="number" step="0.0001" min="0" max="100" value={loanTerms.rate} onChange={(e) => setLoanTerm('rate', e.target.value)} />
-                  </div>
+                  {(ratesManaged || rateType !== 'euribor') && (
+                    <div className="space-y-1">
+                      <Label htmlFor="loan-interest-rate">{t('accounts.loanInterestRate')}</Label>
+                      <Input id="loan-interest-rate" type="number" step="0.0001" min="0" max="100" value={loanTerms.rate} onChange={(e) => setLoanTerm('rate', e.target.value)} />
+                    </div>
+                  )}
+                  {(ratesManaged || rateType !== 'euribor') && (
                   <div className="space-y-1">
                     <Label>{t('accounts.loanRatePeriod')}</Label>
                     <select className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary" value={loanTerms.period} onChange={(e) => setLoanTerm('period', e.target.value as LoanRatePeriod)}>
@@ -1220,13 +1373,14 @@ export function AccountDialog({
                       <option value="yearly_nominal">{t('accounts.loanRatePeriods.yearly_nominal')}</option>
                     </select>
                   </div>
+                  )}
                   <div className="space-y-1">
                     <Label>{t('accounts.loanTermMonths')}</Label>
                     <Input type="number" step="1" min="1" max="600" value={loanTerms.term} onChange={(e) => setLoanTerm('term', e.target.value)} />
                   </div>
                   <div className="space-y-1">
-                    <Label>{t('accounts.loanFirstPayment')}</Label>
-                    <DatePickerInput value={loanTerms.firstPayment} onChange={(value) => setLoanTerm('firstPayment', value)} className="w-full justify-start" />
+                    <Label htmlFor="loan-first-payment">{t('accounts.loanFirstPayment')}</Label>
+                    <DatePickerInput id="loan-first-payment" value={loanTerms.firstPayment} onChange={(value) => setLoanTerm('firstPayment', value)} className="w-full justify-start" />
                   </div>
                   <div className="space-y-1 col-span-2">
                     <Label>{t('accounts.loanAmortization')}</Label>
@@ -1235,6 +1389,34 @@ export function AccountDialog({
                       <option value="sac">{t('accounts.loanAmortizations.sac')}</option>
                     </select>
                   </div>
+                  {!ratesManaged && rateType !== 'fixed' && (
+                    <>
+                      {rateType === 'mixed' && (
+                        <div className="space-y-1">
+                          <Label htmlFor="loan-variable-from">{t('accounts.loanVariableFrom')}</Label>
+                          <DatePickerInput id="loan-variable-from" value={variableFrom} onChange={setVariableFrom} className="w-full justify-start" />
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <Label htmlFor="loan-euribor-tenor">{t('accounts.loanEuriborTenor')}</Label>
+                        <select
+                          id="loan-euribor-tenor"
+                          className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                          value={tenor}
+                          onChange={(e) => setTenor(e.target.value as EuriborTenor)}
+                        >
+                          {EURIBOR_TENORS.map((code) => (
+                            <option key={code} value={code}>{code.replace('EURIBOR_', 'Euribor ')}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="loan-euribor-spread">{t('loans.spread')}</Label>
+                        <Input id="loan-euribor-spread" type="number" step="0.01" min="-100" max="100" value={spread} onChange={(e) => setSpread(e.target.value)} />
+                      </div>
+                    </>
+                  )}
+                  {rateHint && <p className="col-span-2 text-xs text-muted-foreground">{t(rateHint)}</p>}
                 </div>
               </details>
             </div>
@@ -1282,7 +1464,7 @@ export function AccountDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || !!rateHint || (editsLoan && savedShape === undefined)}>
               {loading ? t('common.loading') : t('common.save')}
             </Button>
           </DialogFooter>
