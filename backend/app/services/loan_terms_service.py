@@ -18,7 +18,11 @@ from app.models.account import Account
 from app.models.loan_contract_period import LoanContractPeriod
 from app.models.loan_rate_override import LoanRateOverride
 from app.models.reference_rate import ReferenceRate
-from app.schemas.loan_terms import LoanContractPeriodsReplace, LoanRateOverridesReplace
+from app.schemas.loan_terms import (
+    LoanContractPeriodInput,
+    LoanContractPeriodsReplace,
+    LoanRateOverridesReplace,
+)
 from app.services.loan_schedule import (
     INDEX_TENOR_MONTHS,
     MAX_TERM_MONTHS,
@@ -110,13 +114,32 @@ def _orphaned(
     return orphaned
 
 
+# What a stored period carries besides its start, as the loan page sends it.
+_PERIOD_FIELDS = (
+    "rate_type",
+    "fixed_rate",
+    "rate_period",
+    "index_code",
+    "spread",
+    "reset_months",
+    "lookback_months",
+    "floor_at_zero",
+    "reset_anchor_date",
+    "term_end_date",
+    "amortization",
+)
+
+
 def _period_rows(
-    account: Account, workspace_id: uuid.UUID, data: LoanContractPeriodsReplace
+    account_id: uuid.UUID,
+    first_payment: Optional[date],
+    workspace_id: uuid.UUID,
+    data: LoanContractPeriodsReplace,
 ) -> list[LoanContractPeriod]:
-    """The new periods, or ValueError naming the first problem found."""
+    """The new periods of a loan whose first payment is ``first_payment``,
+    or ValueError naming the first problem found."""
     if not data.periods:
         return []
-    first_payment = account.loan_first_payment_date
     if first_payment is None:
         raise ValueError("Set the loan's first payment date before adding contract periods")
     starts = [period.start_date for period in data.periods]
@@ -173,7 +196,7 @@ def _period_rows(
         rows.append(
             LoanContractPeriod(
                 workspace_id=workspace_id,
-                loan_account_id=account.id,
+                loan_account_id=account_id,
                 start_date=period.start_date,
                 rate_type=period.rate_type,
                 fixed_rate=period.fixed_rate,
@@ -211,6 +234,9 @@ async def follow_account_change(
     override would then fall before the loan starts or outside an indexed
     period: those are changed on the loan page first.
     """
+    # Hold the loan as `replace_periods` and `replace_overrides` do, so a
+    # period or override saved meanwhile is seen here, not stranded.
+    await session.execute(select(Account.id).where(Account.id == account.id).with_for_update())
     periods = await _periods(session, account.id, account.workspace_id)
     if not periods:
         return
@@ -235,13 +261,23 @@ async def follow_account_change(
                 f"The contract period's new end date ({period.term_end_date.isoformat()}) would be "
                 f"before the first payment on {new_first_payment.isoformat()}: change the periods first"
             )
-    # Checked on unsaved copies, so a refusal leaves the stored periods as they were.
-    moved = [
-        LoanContractPeriod(
-            start_date=new_first_payment if p in moving else p.start_date, rate_type=p.rate_type
-        )
-        for p in periods
-    ]
+    # Checked on unsaved copies, so a refusal leaves the stored periods as
+    # they were: every period must still be one the loan page could save.
+    candidates = LoanContractPeriodsReplace(
+        periods=[
+            LoanContractPeriodInput(
+                start_date=new_first_payment if p in moving else p.start_date,
+                **{field: getattr(p, field) for field in _PERIOD_FIELDS},
+            )
+            for p in periods
+        ]
+    )
+    try:
+        moved = _period_rows(account.id, new_first_payment, account.workspace_id, candidates)
+    except ValueError as exc:
+        raise ValueError(
+            f"With the first payment on {new_first_payment.isoformat()}: {exc}. Change the periods first"
+        ) from exc
     overrides = await _overrides(session, account.id, account.workspace_id)
     orphaned = _orphaned([o.effective_date for o in overrides], moved, new_first_payment)
     if orphaned:
@@ -270,7 +306,7 @@ async def replace_periods(
     account = await _loan(session, account_id, workspace_id, for_update=True)
     if account is None:
         return None
-    rows = _period_rows(account, workspace_id, data)
+    rows = _period_rows(account.id, account.loan_first_payment_date, workspace_id, data)
     overrides = await _overrides(session, account_id, workspace_id)
     orphaned = _orphaned(
         [override.effective_date for override in overrides],

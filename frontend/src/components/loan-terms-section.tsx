@@ -327,6 +327,20 @@ function PeriodDialog({
   )
 }
 
+/** A list that is still loading, or failed to, with a way to ask again. */
+function NotLoaded({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  const { t } = useTranslation()
+  if (!failed) return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
+  return (
+    <div className="flex items-center gap-2 text-sm text-destructive">
+      <span>{t('common.error')}</span>
+      <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  )
+}
+
 /**
  * The contract's rate terms: the periods the schedule is built from (fixed or
  * indexed to Euribor) and the rates the lender actually charged, which win
@@ -342,11 +356,16 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
 
   const periodsKey = ['accounts', accountId, 'loan-periods']
   const overridesKey = ['accounts', accountId, 'loan-rate-overrides']
-  const { data: periods = [] } = useQuery({ queryKey: periodsKey, queryFn: () => accounts.loanPeriods(accountId) })
-  const { data: overrides = [] } = useQuery({
+  const periodsQuery = useQuery({ queryKey: periodsKey, queryFn: () => accounts.loanPeriods(accountId) })
+  const overridesQuery = useQuery({
     queryKey: overridesKey,
     queryFn: () => accounts.loanRateOverrides(accountId),
   })
+  const periods = periodsQuery.data ?? []
+  const overrides = overridesQuery.data ?? []
+  // A save replaces the whole list, so it never starts from a list that has not loaded.
+  const periodsLoaded = periodsQuery.isSuccess
+  const overridesLoaded = overridesQuery.isSuccess
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: periodsKey })
@@ -376,6 +395,7 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
   })
 
   const submitPeriod = (period: LoanContractPeriod) => {
+    if (!periodsLoaded) return
     const next = periods.map(normalizePeriod)
     if (editing?.index != null) next[editing.index] = period
     else next.push(period)
@@ -386,7 +406,7 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
 
   const normalizedOverrides = overrides.map((o) => ({ effective_date: o.effective_date, rate: toNumber(o.rate) ?? 0 }))
   const overrideValue = overrideRate.trim() === '' ? NaN : Number(overrideRate)
-  const overrideValid = overrideDate !== '' && Number.isFinite(overrideValue)
+  const overrideValid = overridesLoaded && overrideDate !== '' && Number.isFinite(overrideValue)
   const addOverride = (event: FormEvent) => {
     event.preventDefault()
     if (!overrideValid) return
@@ -425,12 +445,20 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
             <p className="text-xs text-muted-foreground">{t('loans.termsHint')}</p>
           </div>
           {canWrite && (
-            <Button type="button" size="sm" variant="outline" onClick={() => setEditing({ index: null })}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!periodsLoaded}
+              onClick={() => setEditing({ index: null })}
+            >
               {t('loans.addPeriod')}
             </Button>
           )}
         </div>
-        {periods.length === 0 ? (
+        {!periodsLoaded ? (
+          <NotLoaded failed={periodsQuery.isError} onRetry={() => periodsQuery.refetch()} />
+        ) : periods.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('loans.periodsEmpty')}</p>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
@@ -474,6 +502,9 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
           <h3 className="text-sm font-semibold text-foreground">{t('loans.overridesTitle')}</h3>
           <p className="text-xs text-muted-foreground">{t('loans.overridesHint')}</p>
         </div>
+        {!overridesLoaded && (
+          <NotLoaded failed={overridesQuery.isError} onRetry={() => overridesQuery.refetch()} />
+        )}
         {overrides.length > 0 && (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {normalizedOverrides.map((override) => (

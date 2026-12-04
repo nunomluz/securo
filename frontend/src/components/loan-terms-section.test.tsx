@@ -82,7 +82,9 @@ describe('LoanTermsSection', () => {
     loanPeriods.mockResolvedValue([fixed])
     renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
 
-    fireEvent.click(await screen.findByRole('button', { name: t('loans.addPeriod') }))
+    const add = await screen.findByRole('button', { name: t('loans.addPeriod') })
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText(t('loans.periodStart')), { target: { value: '2025-06-01' } })
     fireEvent.change(within(dialog).getByLabelText(t('loans.rateType')), { target: { value: 'indexed' } })
@@ -141,10 +143,38 @@ describe('LoanTermsSection', () => {
     await screen.findByText(t('loans.overridesTitle'))
     fireEvent.change(screen.getByLabelText(t('loans.overrideDate')), { target: { value: '2025-04-10' } })
     fireEvent.change(screen.getByLabelText(t('loans.overrideRate')), { target: { value: '4.1' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: t('loans.addOverride') })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: t('loans.addOverride') }))
 
     await waitFor(() =>
       expect(replaceLoanRateOverrides).toHaveBeenCalledWith('loan', [{ effective_date: '2025-04-10', rate: 4.1 }]),
     )
+  })
+
+  it('saves no periods over a list that failed to load, and offers to load it again', async () => {
+    loanPeriods.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([fixed])
+    const { user } = renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    const retry = await screen.findByRole('button', { name: t('common.retry') })
+    expect(screen.queryByText(t('loans.periodsEmpty'))).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: t('loans.addPeriod') })).toBeDisabled()
+
+    await user.click(retry)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: t('loans.addPeriod') })).toBeEnabled())
+    expect(screen.queryByRole('button', { name: t('common.retry') })).not.toBeInTheDocument()
+    expect(replaceLoanPeriods).not.toHaveBeenCalled()
+  })
+
+  it('saves no rate over a list of rates that failed to load', async () => {
+    loanRateOverrides.mockReset().mockRejectedValue(new Error('offline'))
+    renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    await screen.findByRole('button', { name: t('common.retry') })
+    fireEvent.change(screen.getByLabelText(t('loans.overrideDate')), { target: { value: '2025-04-10' } })
+    fireEvent.change(screen.getByLabelText(t('loans.overrideRate')), { target: { value: '4.1' } })
+
+    expect(screen.getByRole('button', { name: t('loans.addOverride') })).toBeDisabled()
+    expect(replaceLoanRateOverrides).not.toHaveBeenCalled()
   })
 })

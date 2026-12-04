@@ -264,4 +264,29 @@ describe('loan rate type in the account dialog', () => {
     expect(message).toContain(t('accounts.loanRatePeriodsFailed'))
     expect(message).toContain('Periods are not valid.')
   })
+
+  it('a refused edit says what the API refused', async () => {
+    api.list.mockResolvedValue([loan])
+    api.update.mockRejectedValue({ response: { data: { detail: 'A loan with contract periods needs a first payment date' } } })
+    const { user } = renderWithProviders(<AccountsPage />)
+    await openEdit(user)
+    await user.click(save())
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A loan with contract periods needs a first payment date'))
+  })
+
+  it.each([
+    ["Remove this loan's contract periods before changing its type", "Remove this loan's contract periods before changing its type"],
+    ['An account with transactions cannot switch to or from a loan', t('accounts.loanRetypeBlocked')],
+  ])('a loan refused another type says why: %s', async (detail, shown) => {
+    api.list.mockResolvedValue([loan])
+    api.update.mockRejectedValue({ response: { data: { detail } } })
+    const { user } = renderWithProviders(<AccountsPage />)
+    await openEdit(user)
+    const [accountType] = screen.getAllByRole('combobox')
+    await user.selectOptions(accountType, 'checking')
+    await user.click(save())
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(shown))
+  })
 })

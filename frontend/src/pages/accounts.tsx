@@ -74,6 +74,9 @@ function daysUntil(dateStr: string | null): number | null {
   return Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
 }
 
+// What the API says when an account with transactions is moved to or from Loan.
+const LOAN_RETYPE_REFUSAL = 'An account with transactions cannot switch to or from a loan'
+
 export default function AccountsPage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
@@ -326,11 +329,15 @@ export default function AccountsPage() {
       setEditingAccount(null)
       toast.success(t('accounts.updated'))
     },
-    onError: (_err, variables) => {
+    onError: (err, variables) => {
       const original = editingAccount?.type
       const crossesLoan = !!original && !!variables.type && variables.type !== original
         && (variables.type === 'loan' || original === 'loan')
-      toast.error(crossesLoan ? t('accounts.loanRetypeBlocked') : t('common.error'))
+      // The refusal for an account with transactions keeps its own wording; any
+      // other (a loan's contract periods, say) is the API's, which says what to change.
+      const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      const retypeRefused = crossesLoan && (detail === undefined || detail === LOAN_RETYPE_REFUSAL)
+      toast.error(retypeRefused ? t('accounts.loanRetypeBlocked') : extractApiError(err, t('common.error')))
     },
   })
 

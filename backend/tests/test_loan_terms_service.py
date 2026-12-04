@@ -15,7 +15,7 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.schemas.loan_terms import IndexCode, LoanContractPeriodsReplace, LoanRateOverridesReplace
 from app.services import loan_schedule, loan_terms_service
-from app.services.loan_schedule import INDEX_CODES, add_months
+from app.services.loan_schedule import INDEX_CODES, MAX_TERM_MONTHS, add_months
 
 TERMS = {
     "loan_kind": "mortgage",
@@ -618,6 +618,37 @@ async def test_a_moved_period_cannot_strand_an_override(
     assert response.status_code == 400, response.text
     assert "2024-12-15" in response.json()["detail"]
     assert await _starts(session, loan, test_workspace) == [FIRST]
+    assert (await client.get(f"/api/accounts/{loan['id']}", headers=auth_headers)).json()[
+        "loan_first_payment_date"
+    ] == FIRST.isoformat()
+
+
+@pytest.mark.parametrize(
+    ("periods", "moved"),
+    [
+        # A later period would end before its first instalment, now due on the 20th.
+        ([_fixed(FIRST), _fixed(date(2025, 6, 15), term_end_date=date(2025, 7, 15))], "2025-01-20"),
+        # The period from the first payment would reset before it starts.
+        ([_indexed(FIRST, "CUSTOM", "0", reset_months=6, reset_anchor_date=FIRST)], "2024-12-15"),
+        # The period would end past the longest term counted from the new first payment.
+        ([_fixed(FIRST, term_end_date=add_months(FIRST, MAX_TERM_MONTHS - 1))], "2024-12-15"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_moving_the_first_payment_keeps_every_period_one_the_loan_page_could_save(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace, periods, moved
+):
+    loan = await _loan(client, auth_headers, loan_interest_rate=None, loan_rate_period=None)
+    await loan_terms_service.replace_periods(
+        session, uuid.UUID(loan["id"]), test_workspace.id, _periods(*periods)
+    )
+    before = await _starts(session, loan, test_workspace)
+
+    response = await _patch(client, auth_headers, loan, loan_first_payment_date=moved)
+
+    assert response.status_code == 400, response.text
+    assert "Change the periods first" in response.json()["detail"]
+    assert await _starts(session, loan, test_workspace) == before
     assert (await client.get(f"/api/accounts/{loan['id']}", headers=auth_headers)).json()[
         "loan_first_payment_date"
     ] == FIRST.isoformat()
