@@ -759,7 +759,8 @@ async def member_split_rows(
             Transaction.amount,
             func.coalesce(stamp, Transaction.amount).label("amount_primary"),
             Transaction.date,
-            (func.abs(Transaction.amount) - shares.c.share).label("others"),
+            # Of an early repayment, only the P/L part was added (ADR 0068).
+            pnl_share(func.abs(Transaction.amount) - shares.c.share).label("others"),
         )
         .join(shares, shares.c.transaction_id == Transaction.id)
         .where(
@@ -1180,7 +1181,8 @@ def _pnl_part(share, early, full: Decimal) -> Decimal:
     early = Decimal(str(early or 0))
     if early <= 0 or not full:
         return share
-    return share * (full - early) / full
+    # A synced amount can later fall below the stored principal: never negative.
+    return share * max(full - early, Decimal("0")) / full
 
 
 def _viewer_shared_filters(

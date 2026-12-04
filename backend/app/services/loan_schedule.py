@@ -437,13 +437,15 @@ def build_timeline(
     due = first_payment_date
 
     while due <= maturity and balance > 0:
-        # Early repayments since the previous instalment lower the balance first.
+        # Early repayments made in this instalment's interest period, from the
+        # previous due date up to the day before this one, lower the balance
+        # first. One made on a due date is in the next instalment's period.
         balance_before = balance
         lower_payment = False
         shorten = False
         if not missing:
             for repayment in repayments:
-                if prev_due < repayment.date <= due and balance > 0:
+                if prev_due <= repayment.date < due and balance > 0:
                     taken = min(repayment.principal, balance)
                     balance -= taken
                     applied.append(EarlyRepayment(repayment.date, taken, repayment.effect))
@@ -619,14 +621,14 @@ def summarize(
         # repayments applied at instalment 1 took off it.
         first_due = schedule[0].due_date if schedule else date.max
         scheduled_balance = sum(
-            (r.principal for r in repaid if r.date <= first_due),
+            (r.principal for r in repaid if r.date < first_due),
             schedule[0].balance + schedule[0].principal if schedule else Decimal("0"),
         )
         since = date.min
-    # Repaid since the last instalment due: applied at the next one, but
-    # already off the debt.
+    # Repaid on or since the last instalment due: applied at the next one,
+    # but already off the debt.
     scheduled_balance -= sum(
-        (r.principal for r in repaid if since < r.date <= today), Decimal("0")
+        (r.principal for r in repaid if since <= r.date <= today), Decimal("0")
     )
     paid_off = actual_balance <= 0
 

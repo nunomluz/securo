@@ -205,10 +205,12 @@ async def test_the_schedule_reflects_an_early_repayment(
         {"date": "2026-06-02", "principal": 10000.0, "effect": "reduce_term"}
     ]
     rows, plain = after["installments"], before["installments"]
-    assert rows[:17] == plain[:17]
-    # Instalment 18 charges interest on the lower balance; the payment is kept
-    # (the fee is not part of the schedule) and the loan ends sooner.
-    assert rows[17]["interest"] < plain[17]["interest"]
+    # Instalment 18, due the day of the repayment, closes the interest period
+    # before it; instalment 19 is the first to charge interest on the lower
+    # balance. The payment is kept (the fee is not part of the schedule) and
+    # the loan ends sooner.
+    assert rows[:18] == plain[:18]
+    assert rows[18]["interest"] < plain[18]["interest"]
     assert {row["payment"] for row in rows[:-1]} == {plain[0]["payment"]}
     assert len(rows) < 240
     assert rows[-1]["balance"] == 0

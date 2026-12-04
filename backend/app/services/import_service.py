@@ -1678,8 +1678,6 @@ async def import_transactions(
         imported += 1
         landed.append(incoming)
 
-    await split_loan_payments_in_date_order(session, loan_splits, user_id)
-
     # Update import log with actual imported count
     import_log.transaction_count = imported
 
@@ -1698,6 +1696,10 @@ async def import_transactions(
         await detect_transfer_pairs(
             session, workspace_id, candidate_ids=[tx.id for tx in landed]
         )
+
+    # Once every row has its parts and the transfers are paired: a split
+    # across categories wins, and a transfer leg is not a loan payment.
+    await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
     # Anything that has to land with the rows (a document read marked as
     # imported) is written into this same commit.

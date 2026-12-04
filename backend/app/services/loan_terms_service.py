@@ -506,8 +506,8 @@ async def schedule_inputs(
 async def _early_repayments(session: AsyncSession, account: Account) -> list[EarlyRepayment]:
     """The loan's early repayments, dated by their bank payment.
 
-    Only a posted payment counts, as for the principal a breakdown posts: a
-    pending one may still change or vanish.
+    Only a posted payment that is not ignored counts, as only such a payment
+    can take a breakdown: a pending one may still change or vanish.
     """
     result = await session.execute(
         select(
@@ -522,6 +522,7 @@ async def _early_repayments(session: AsyncSession, account: Account) -> list[Ear
             MortgagePaymentAllocation.kind == "early_repayment",
             Transaction.workspace_id == account.workspace_id,
             Transaction.status == "posted",
+            Transaction.is_ignored.is_(False),
         )
         .order_by(Transaction.date, MortgagePaymentAllocation.id)
     )

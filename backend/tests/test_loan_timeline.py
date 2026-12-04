@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -881,3 +881,67 @@ def test_a_period_ending_before_its_first_instalment_ends_the_schedule_there():
     )
 
     assert timeline.installments[-1].due_date <= date(2025, 12, 15)
+
+
+_PLAIN: dict[str, Any] = dict(
+    principal=Decimal("12000"),
+    rate_percent=Decimal("1"),
+    rate_period="monthly",
+    term_months=12,
+    first_payment_date=FIRST,
+    method="price",
+)
+
+
+def _money(rows) -> list[tuple]:
+    return [(row.due_date, row.payment, row.interest, row.principal, row.balance) for row in rows]
+
+
+def test_an_early_repayment_on_a_due_date_lowers_the_next_instalment():
+    third_due = add_months(FIRST, 2)
+    plain = build_timeline(**_PLAIN).installments
+
+    def rows(day: date):
+        return build_timeline(
+            **_PLAIN, early_repayments=[EarlyRepayment(day, Decimal("3000"), "reduce_payment")]
+        ).installments
+
+    on_the_day = rows(third_due)
+    the_day_before = rows(third_due - timedelta(days=1))
+
+    # Instalment 3 closes the interest period before its due date.
+    assert _money(on_the_day[:3]) == _money(plain[:3])
+    assert on_the_day[3].interest < plain[3].interest
+    assert _money(the_day_before[:2]) == _money(plain[:2])
+    assert the_day_before[2].interest < plain[2].interest
+
+
+def test_a_payoff_on_a_due_date_keeps_that_instalment():
+    third_due = add_months(FIRST, 2)
+    plain = build_timeline(**_PLAIN).installments
+
+    timeline = build_timeline(
+        **_PLAIN, early_repayments=[EarlyRepayment(third_due, Decimal("100000"), "reduce_term")]
+    )
+
+    assert _money(timeline.installments) == _money(plain[:3])
+    assert timeline.early_repayments == [EarlyRepayment(third_due, plain[2].balance, "reduce_term")]
+
+
+def test_a_repayment_on_the_last_due_date_is_already_off_the_scheduled_balance():
+    third_due = add_months(FIRST, 2)
+    repaid = [EarlyRepayment(third_due, Decimal("1000"), "reduce_payment")]
+    timeline = build_timeline(**_PLAIN, early_repayments=repaid)
+
+    summary = summarize(
+        timeline.installments,
+        actual_balance=Decimal("5000"),
+        today=third_due + timedelta(days=5),
+        method="price",
+        rate=monthly_rate(Decimal("1"), "monthly"),
+        early_repayments=timeline.early_repayments,
+    )
+
+    assert summary.payments_due == 3
+    assert summary.scheduled_balance == timeline.installments[2].balance - Decimal("1000")
+

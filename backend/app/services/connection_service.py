@@ -2704,9 +2704,6 @@ async def _run_first_import(
         await _drop_finance_charges_with_twins(session, account)
         await sync_opening_balance_for_connected_account(session, account)
 
-    # After every row has its parts: a split across categories wins.
-    await split_loan_payments_in_date_order(session, loan_splits, user_id)
-
     await _set_aside_card_mirrors(
         session,
         connection,
@@ -2720,6 +2717,11 @@ async def _run_first_import(
 
     # Detect transfer pairs among newly synced transactions
     await detect_transfer_pairs(session, workspace_id, candidate_ids=new_tx_ids)
+
+    # Once every row has its parts and mirrors and transfers are settled: a
+    # split across categories wins, and neither an ignored card mirror nor a
+    # transfer leg is a loan payment.
+    await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
     # And settle what this money was promised against, once the rows exist.
     if new_tx_ids:
@@ -5893,9 +5895,6 @@ async def _sync_connection(
             await _drop_finance_charges_with_twins(session, account)
             await sync_opening_balance_for_connected_account(session, account)
 
-        # After every row has its parts: a split across categories wins.
-        await split_loan_payments_in_date_order(session, loan_splits, user_id)
-
         # Every run, new rows or not: a purchase an earlier run could not
         # decide (its card or account skipped) is retried once both read.
         await _set_aside_card_mirrors(
@@ -5956,6 +5955,11 @@ async def _sync_connection(
             promoted_external_ids=promoted_txn_external_ids,
             skip_account_ids=incomplete_fetch_account_ids | throttled_account_ids,
         )
+
+        # Once every row has its parts and mirrors, transfers and phantom twins
+        # are settled: a split across categories wins, and neither an ignored
+        # card mirror, a transfer leg nor a removed twin is a loan payment.
+        await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
         # The opening balances above were reconciled with the phantoms still
         # counted. Reconcile the open accounts that lost one again, so the

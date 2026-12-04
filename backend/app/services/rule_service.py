@@ -1260,6 +1260,11 @@ async def split_loan_payment(
     return True
 
 
+def _payment_order(item: tuple[Transaction, uuid.UUID]) -> tuple[date, uuid.UUID]:
+    """Oldest first; the id settles a tie, so a preview and the save agree."""
+    return item[0].date, item[0].id
+
+
 async def split_loan_payments_in_date_order(
     session: AsyncSession,
     candidates: LoanSplitCandidates,
@@ -1273,7 +1278,25 @@ async def split_loan_payments_in_date_order(
     entry's author is `user_id`, or each payment's own author.
     """
     split: set[uuid.UUID] = set()
-    for tx, loan_id in sorted(candidates, key=lambda item: item[0].date):
+    if not candidates:
+        return split
+    # Read back what a sync or import settled since the rows were matched,
+    # some of it written past the loaded objects: a row removed (a phantom
+    # twin), paired as a transfer or set aside as a card mirror is not a
+    # loan payment.
+    await session.flush()
+    current = {
+        row.id: row
+        for row in await session.execute(
+            select(Transaction.id, Transaction.transfer_pair_id, Transaction.is_ignored).where(
+                Transaction.id.in_([tx.id for tx, _ in candidates])
+            )
+        )
+    }
+    for tx, loan_id in sorted(candidates, key=_payment_order):
+        row = current.get(tx.id)
+        if row is None or row.transfer_pair_id is not None or row.is_ignored:
+            continue
         if await split_loan_payment(session, user_id or tx.user_id, tx, loan_id):
             split.add(tx.id)
     return split
@@ -1290,7 +1313,7 @@ async def _rows_rule_would_split(
     """
     taken: set[tuple[uuid.UUID, date]] = set()
     rows: set[uuid.UUID] = set()
-    for tx, loan_id in sorted(candidates, key=lambda item: item[0].date):
+    for tx, loan_id in sorted(candidates, key=_payment_order):
         plan = await _plan_loan_split(session, tx, loan_id)
         if plan is None:
             continue

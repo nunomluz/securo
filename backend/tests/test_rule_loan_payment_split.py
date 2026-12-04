@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -1165,6 +1165,24 @@ async def test_an_extra_payment_near_a_split_instalment_is_not_split(
 
 
 @pytest.mark.asyncio
+async def test_an_ignored_payment_split_near_the_instalment_does_not_hold_it(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    ignored = await _payment(session, checking)
+    await _split_by_hand(session, test_user, ignored, checking, loan)
+    ignored.is_ignored = True
+    await session.commit()
+    real = await _payment(session, checking, day=date(2024, 5, 4))
+
+    await _apply(session, test_user, real)
+
+    assert [allocation.kind for allocation in await _allocations(session, real.id)] == ["regular"]
+
+
+@pytest.mark.asyncio
 async def test_an_imported_extra_payment_listed_first_leaves_the_instalment_split(
     session: AsyncSession, test_user: User, test_workspace: Workspace
 ):
@@ -1243,3 +1261,70 @@ async def test_the_rule_preview_counts_the_payments_saving_splits(
         extra.id: False,
     }
     assert await _allocations(session, extra.id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_preview_and_the_save_pick_the_same_of_two_payments_on_one_day(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    first, second = sorted(
+        [await _payment(session, checking), await _payment(session, checking)], key=lambda tx: tx.id
+    )
+    rule = await _rule(session, test_user, test_workspace, loan.id)
+
+    preview = await rule_service.preview_rule(
+        session, test_workspace.id, rule.conditions_op, rule.conditions, rule.actions
+    )
+    saved = await rule_service.apply_single_rule(session, test_workspace.id, rule)
+
+    assert {item.id: item.will_change for item in preview.sample} == {first.id: True, second.id: False}
+    assert saved == 1
+    assert [a.kind for a in await _allocations(session, first.id)] == ["regular"]
+    assert await _allocations(session, second.id) == []
+
+
+@pytest.mark.asyncio
+async def test_an_imported_transfer_leg_is_not_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    savings = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    # The money arrived in another account of the person's on the same day.
+    await _payment(session, savings, kind="credit")
+
+    await _import_charge(session, test_user, test_workspace, checking.id)
+
+    (row,) = await _rows(session, checking.id)
+    assert row.transfer_pair_id is not None
+    assert await _allocations(session, row.id) == []
+    assert await _principal_entries(session, loan) == []
+
+
+@pytest.mark.asyncio
+async def test_a_row_settled_after_it_matched_is_not_split(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    gone, paired, mirrored = [await _payment(session, checking) for _ in range(3)]
+    # Written past the loaded rows, as transfer pairing and phantom cleanup do.
+    await session.execute(delete(Transaction).where(Transaction.id == gone.id))
+    for row, values in ((paired, {"transfer_pair_id": uuid.uuid4()}), (mirrored, {"is_ignored": True})):
+        await session.execute(
+            update(Transaction)
+            .where(Transaction.id == row.id)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+
+    split = await rule_service.split_loan_payments_in_date_order(
+        session, [(gone, loan.id), (paired, loan.id), (mirrored, loan.id)], test_user.id
+    )
+
+    assert split == set()
+    assert await _principal_entries(session, loan) == []
+

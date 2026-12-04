@@ -480,7 +480,7 @@ async def _transactions_input(
             # The principal moved to the loan: the viewer's share is of what
             # the native P/L counts (`_query_filters.pnl_share`), multiplied
             # before dividing so an exact share stays exact.
-            kept = full - early
+            kept = max(full - early, Decimal("0"))  # never below nothing, as `pnl_share`
             my_share = (my_share * kept / full).quantize(Decimal("0.01"))
             if my_share_primary is not None:
                 my_share_primary = (my_share_primary * kept / full).quantize(Decimal("0.01"))

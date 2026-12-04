@@ -262,6 +262,20 @@ async def test_interest_above_the_amount_suggests_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_payment_beyond_the_debt_suggests_nothing(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    # 500 € owed at 2% a year: 0.83 € of interest, so 500.83 € pays it off.
+    loan = await _loan(session, test_user, test_workspace, debt="500.00")
+
+    payoff = await _suggest(session, loan, date(2024, 5, 3), "500.83")
+    assert payoff is not None
+    assert (payoff.principal, payoff.interest) == (Decimal("500.00"), Decimal("0.83"))
+    # A payoff with a 50 € fee would leave the loan owing the person money.
+    assert await _suggest(session, loan, date(2024, 5, 3), "550.83") is None
+
+
+@pytest.mark.asyncio
 async def test_nothing_owed_suggests_nothing(
     session: AsyncSession, test_user: User, test_workspace: Workspace
 ):

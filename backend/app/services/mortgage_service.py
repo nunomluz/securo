@@ -347,6 +347,9 @@ async def instalment_split_elsewhere(
                 MortgagePaymentAllocation.loan_account_id == loan.id,
                 MortgagePaymentAllocation.kind == "regular",
                 MortgagePaymentAllocation.payment_transaction_id != payment_id,
+                Transaction.workspace_id == loan.workspace_id,
+                Transaction.status == "posted",
+                Transaction.is_ignored.is_(False),
                 Transaction.date.between(due_date - window, due_date + window),
             )
         )
@@ -375,7 +378,9 @@ async def suggest_payment_split(
     payment, so the split and the schedule agree; the balance is the ledger's
     before the payment's date, so the payment's own principal entry never
     counts. None when no instalment falls within the window, the schedule is
-    not computed, nothing is owed, or a month's interest exceeds the amount.
+    not computed, nothing is owed, a month's interest exceeds the amount, or
+    the principal left over would pay off more than is owed (a payoff with a
+    fee, say: split by hand).
     """
     # Local import: account_service imports this module.
     from app.services import account_service
@@ -394,8 +399,11 @@ async def suggest_payment_split(
     )
     if interest > amount:
         return None
+    principal = (amount - interest).quantize(_CENT, rounding=ROUND_HALF_UP)
+    if principal > balance:
+        return None
     return SuggestedSplit(
-        principal=(amount - interest).quantize(_CENT, rounding=ROUND_HALF_UP),
+        principal=principal,
         interest=interest,
         rate=match.rate,
         rate_period=match.rate_period,

@@ -418,6 +418,53 @@ async def test_a_group_split_early_repayment_shares_only_the_fee(
 
 
 @pytest.mark.asyncio
+async def test_a_workspace_member_sharing_an_early_repayment_takes_off_only_their_fee_share(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    """Another member's view of the payer's row: the workspace total counts its
+    50 € fee, and the 25 € of it that is not theirs comes off, not 5 025 €."""
+    from app.models.transaction import Transaction
+    from app.models.transaction_split import TransactionSplit
+    from app.services._query_filters import member_split_rows
+
+    payment, _, _ = await _early_repayment(
+        client, auth_headers, session, test_user, test_workspace
+    )
+    member = User(
+        id=uuid.uuid4(),
+        email="member@example.com",
+        hashed_password="x",
+        is_active=True,
+        is_superuser=False,
+        is_verified=True,
+    )
+    session.add(member)
+    me, friend = await _group(session, test_user, test_workspace)
+    friend.linked_user_id = member.id
+    session.add_all(
+        [
+            TransactionSplit(
+                id=uuid.uuid4(),
+                transaction_id=payment.id,
+                workspace_id=test_workspace.id,
+                group_member_id=group_member.id,
+                share_amount=Decimal("5025.00"),
+            )
+            for group_member in (me, friend)
+        ]
+    )
+    await session.commit()
+
+    rows = await member_split_rows(session, member.id, (Transaction.workspace_id == test_workspace.id,))
+
+    assert [round(Decimal(str(row.others)), 2) for row in rows] == [Decimal("25.00")]
+
+
+@pytest.mark.asyncio
 async def test_deleting_the_payment_leaves_nothing(
     client: AsyncClient,
     auth_headers,
@@ -442,6 +489,29 @@ async def test_deleting_the_payment_leaves_nothing(
 
 
 @pytest.mark.asyncio
+async def test_an_ignored_early_repayment_leaves_the_schedule_alone(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, loan, _ = await _early_repayment(
+        client, auth_headers, session, test_user, test_workspace
+    )
+    await _with_terms(session, loan, first_payment=date(2025, 1, 2), amount="60000")
+    payment.is_ignored = True
+    await session.commit()
+
+    schedule = (
+        await client.get(f"/api/accounts/{loan.id}/loan-schedule", headers=auth_headers)
+    ).json()
+
+    assert schedule["early_repayments"] == []
+    assert len(schedule["installments"]) == 240
+
+
+@pytest.mark.asyncio
 async def test_an_amount_synced_below_the_principal_counts_nothing_not_less_than_nothing(
     client: AsyncClient,
     auth_headers,
@@ -457,6 +527,34 @@ async def test_an_amount_synced_below_the_principal_counts_nothing_not_less_than
     await session.commit()
 
     assert await _june_expenses(client, auth_headers) == (0.0, 0.0)
+
+
+@pytest.mark.asyncio
+async def test_a_code_report_share_synced_below_the_principal_is_nothing_not_less(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, _, _ = await _early_repayment(
+        client, auth_headers, session, test_user, test_workspace
+    )
+    payment.amount = Decimal("9000.00")
+    payment.amount_primary = Decimal("9000.00")
+    await session.commit()
+
+    row = (await _code_report_rows(session, test_user, test_workspace))[str(payment.id)]
+
+    assert (row["my_share_amount"], row["my_share_amount_primary"]) == ("0.00", "0.00")
+
+
+def test_a_group_share_synced_below_the_principal_is_nothing_not_less():
+    from app.services._query_filters import _pnl_part
+
+    assert _pnl_part(Decimal("5025"), Decimal("10000"), Decimal("10050")) == Decimal("25")
+    assert _pnl_part(Decimal("4500"), Decimal("10000"), Decimal("9000")) == Decimal("0")
+    assert _pnl_part(Decimal("4500"), None, Decimal("9000")) == Decimal("4500")
 
 
 def test_pnl_fraction_never_goes_below_zero():

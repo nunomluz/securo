@@ -24,6 +24,9 @@ export function invalidateFinancialQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['reports'] })
   queryClient.invalidateQueries({ queryKey: ['goals'] })
   queryClient.invalidateQueries({ queryKey: ['drill-down'] })
+  // A rule or an import can split a payment into a mortgage's principal and
+  // interest: an open breakdown must not keep showing it unsplit.
+  queryClient.invalidateQueries({ queryKey: ['mortgage-payment'] })
   // Recurring price history is derived from linked transaction rows, so a
   // financial mutation must refresh both consumers. The series list itself is
   // not derived from transaction evidence: invalidating ['recurring'] here
