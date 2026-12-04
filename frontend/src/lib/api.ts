@@ -34,6 +34,7 @@ import type {
   CreditCardBill,
   LoanBalanceAdjustment,
   LoanBalanceUpdate,
+  LoanRefinance,
   LoanSchedule,
   SuggestedPaymentSplit,
   LoanContractPeriod,
@@ -743,6 +744,10 @@ export const accounts = {
   },
   close: async (id: string): Promise<Account> => {
     const { data } = await api.post(`/accounts/${id}/close`)
+    return data
+  },
+  refinance: async (id: string, body: LoanRefinance): Promise<Account> => {
+    const { data } = await api.post(`/accounts/${id}/refinance`, body)
     return data
   },
   reopen: async (id: string): Promise<Account> => {

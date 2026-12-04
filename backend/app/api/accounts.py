@@ -35,6 +35,7 @@ from app.schemas.loan_terms import (
     LoanContractPeriodsReplace,
     LoanRateOverrideRead,
     LoanRateOverridesReplace,
+    LoanRefinance,
 )
 from app.services import account_service, loan_terms_service, mortgage_service
 from app.services.fx_rate_service import _resolve_rate
@@ -306,6 +307,30 @@ async def replace_loan_periods(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
     _queue_euribor_sync(periods)
     return periods
+
+
+@router.post("/{account_id}/refinance", response_model=AccountRead, status_code=status.HTTP_201_CREATED)
+async def refinance_loan(
+    account_id: uuid.UUID,
+    data: LoanRefinance,
+    ctx: WorkspaceContext = Depends(current_writable_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    try:
+        account = await loan_terms_service.refinance(
+            session, account_id, ctx.workspace.id, ctx.user_id, data
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    _queue_euribor_sync(data.periods)
+    # The new loan already owes the payoff: answer with its balances, as GET does.
+    payload = await account_service.get_account_with_balances(session, account.id, ctx.workspace.id)
+    if payload is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    await _convert_to_primary(session, payload, ctx.user.primary_currency)
+    return payload
 
 
 @router.get("/{account_id}/loan-rate-overrides", response_model=list[LoanRateOverrideRead])

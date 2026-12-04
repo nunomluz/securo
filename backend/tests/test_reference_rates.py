@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -341,6 +341,33 @@ async def test_custom_and_fixed_periods_queue_nothing(client, auth_headers, queu
     response = await _put_periods(client, auth_headers, loan, [custom, fixed])
     assert response.status_code == 200, response.text
     assert queued == []
+
+
+async def test_a_refinance_to_a_euribor_loan_queues_a_sync(client, auth_headers, queued):
+    old = await _new_loan(client, auth_headers)
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance",
+        headers=auth_headers,
+        json={
+            "name": "New mortgage",
+            "date": app_today().isoformat(),
+            "loan_interest_rate": 2,
+            "loan_rate_period": "yearly_nominal",
+            "loan_term_months": 240,
+            "loan_first_payment_date": (app_today() + timedelta(days=30)).isoformat(),
+            "loan_amortization": "price",
+            "periods": [
+                {
+                    "start_date": (app_today() + timedelta(days=30)).isoformat(),
+                    "rate_type": "indexed",
+                    "index_code": "EURIBOR_12M",
+                    "spread": 1,
+                }
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert queued == [()]
 
 
 async def test_a_failing_queue_does_not_fail_the_request(client, auth_headers, monkeypatch):

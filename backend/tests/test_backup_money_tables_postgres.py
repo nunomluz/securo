@@ -10,6 +10,7 @@ from app.core.database import get_async_session
 from app.main import app
 from tests.test_backup_money_tables import (  # noqa: F401 -- rerun on PostgreSQL
     test_configuration_restore_keeps_the_splits_of_existing_transactions,
+    test_restore_keeps_a_refinanced_loan_whose_parent_comes_later_in_the_archive,
     test_round_trip_into_a_new_workspace_keeps_every_amount,
     test_round_trip_into_the_current_workspace_keeps_every_amount,
 )

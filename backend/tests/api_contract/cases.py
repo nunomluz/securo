@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from app.core.app_clock import app_today
 from app.main import app
 from app.services import reconciliation_policy
 from tests.api_contract.bodies import object_for, value_for
@@ -68,6 +69,13 @@ _INVOICE_LINES = [{"description": "Consulting", "quantity": 2, "unit_price": "10
 BODY_OVERRIDES: dict[tuple[str, str], Callable[[dict], Any]] = {
     ("PUT", "/api/accounts/{account_id}/loan-periods"): lambda w: {"periods": []},
     ("PUT", "/api/accounts/{account_id}/loan-rate-overrides"): lambda w: {"overrides": []},
+    # Settles the world's loan (debt 1200 today) with a new one from another lender.
+    ("POST", "/api/accounts/{account_id}/refinance"): lambda w: {
+        "name": "Refinanced car loan", "date": app_today().isoformat(),
+        "loan_interest_rate": 2, "loan_rate_period": "yearly_nominal",
+        "loan_term_months": 24, "loan_first_payment_date": app_today().isoformat(),
+        "loan_amortization": "price",
+    },
     # Layout items are library ids, which a generated string won't match.
     ("PUT", "/api/ui/layouts/{surface}"): lambda world: {"items": [{"id": "overview"}, {"id": "goals"}]},
     ("POST", "/api/budgets"): lambda w: {
@@ -136,6 +144,7 @@ PARAM_WORLD_KEYS_BY_OPERATION.update({
         ("PUT", "loan-periods"),
         ("GET", "loan-rate-overrides"),
         ("PUT", "loan-rate-overrides"),
+        ("POST", "refinance"),
     )
 })
 

@@ -2096,6 +2096,34 @@ async def restore_backup_bytes(
                     restored_counts[name] = len(rows)
                     continue
 
+                if name == "accounts":
+                    # A refinanced loan points at the loan it replaced, and the
+                    # export order does not put the old loan first: insert the
+                    # rows without the link, then set it.
+                    refinanced: list[tuple[Account, uuid.UUID]] = []
+                    for row in rows:
+                        prepared = _prepare_model_data(
+                            model,
+                            row,
+                            id_maps=id_map,
+                            target_workspace_id=target_workspace.id,
+                            target_user_id=target_user_id,
+                            remap=remap,
+                            owned_reference_ids=owned_reference_ids,
+                            workspace_user_ids=workspace_user_ids,
+                        )
+                        refinanced_from = prepared.pop("refinanced_from_account_id", None)
+                        account = Account(**prepared)
+                        session.add(account)
+                        if refinanced_from is not None:
+                            refinanced.append((account, refinanced_from))
+                    await session.flush()
+                    for account, refinanced_from in refinanced:
+                        account.refinanced_from_account_id = refinanced_from
+                    await session.flush()
+                    restored_counts[name] = len(rows)
+                    continue
+
                 count = 0
                 reference_scope = owned_reference_ids
                 # A split into a group of another workspace is a share in that

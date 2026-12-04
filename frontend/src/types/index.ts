@@ -340,6 +340,8 @@ export interface Account {
   loan_term_months?: number | null
   loan_first_payment_date?: string | null
   loan_amortization?: LoanAmortization | null
+  /** The loan this one refinanced, which was closed when it opened. */
+  refinanced_from_account_id?: string | null
   balance: number
   // Provider balance as reported; reserves are a separate display-only breakdown.
   current_balance: number
@@ -3132,4 +3134,21 @@ export interface AppNotificationList {
   items: AppNotification[]
   total: number
   unread_count: number
+}
+
+/** Body of `POST /accounts/{id}/refinance`: the new loan that settles the old one. */
+export interface LoanRefinance {
+  name: string
+  institution_name?: string | null
+  date: string
+  payoff_amount?: number | null
+  loan_original_amount?: number | null
+  loan_interest_rate?: number | null
+  loan_rate_period?: LoanRatePeriod | null
+  loan_term_months?: number | null
+  loan_first_payment_date?: string | null
+  loan_amortization?: LoanAmortization | null
+  loan_kind?: LoanKind | null
+  secured_asset_id?: string | null
+  periods?: LoanContractPeriod[]
 }

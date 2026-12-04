@@ -93,6 +93,8 @@ class AccountRead(AccountBase):
     id: uuid.UUID
     user_id: uuid.UUID
     connection_id: Optional[uuid.UUID] = None
+    # The loan this one paid off, when it came from a refinance.
+    refinanced_from_account_id: Optional[uuid.UUID] = None
     external_id: Optional[str] = None
     display_name: Optional[str] = None
     # Last 4 chars of the bank's identifier, when the provider exposes one.
