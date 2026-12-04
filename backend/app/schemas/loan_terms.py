@@ -96,8 +96,9 @@ class LoanRateOverridesReplace(BaseModel):
 class LoanRefinance(BaseModel):
     """Move a loan to another lender: a new loan whose disbursement settles the old one.
 
-    The new loan takes the old one's currency, kind and secured asset unless
-    the request sets them. The payoff is the old loan's whole debt on ``date``
+    The new loan takes the old one's currency, kind, secured asset and
+    amortization (Price when the old loan has none) unless the request sets
+    them. The payoff is the old loan's whole debt on ``date``
     (the default); a refinance that leaves part of it owed is not accepted,
     because the old loan is closed.
     """
