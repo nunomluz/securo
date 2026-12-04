@@ -80,3 +80,4 @@ Each file here records one decision about how Securo is built: what we chose, wh
 | [0064](0064-managed-instance-one-assistant-per-workspace.md) | A managed instance gives each workspace one assistant, with no agent builder |
 | [0065](0065-portfolio-risk-metrics.md) | Portfolio risk metrics come from the same flow-adjusted returns as the Performance chart |
 | [0066](0066-loan-contract-periods.md) | A loan's rate comes from contract periods, overrides and a shared index table |
+| [0067](0067-euribor-from-the-ecb.md) | Euribor comes from the ECB Data Portal, behind one switch, off by default |

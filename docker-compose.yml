@@ -77,6 +77,8 @@ x-backend-env: &backend-env
   FX_SYNC_MODE: ${FX_SYNC_MODE:-on_demand}
   TESOURO_DIRETO_ENABLED: ${TESOURO_DIRETO_ENABLED:-true}
   PERFORMANCE_BENCHMARKS_ENABLED: ${PERFORMANCE_BENCHMARKS_ENABLED:-true}
+  # Daily Euribor monthly averages from the ECB for loans with Euribor periods, opt-in.
+  EURIBOR_SYNC_ENABLED: ${EURIBOR_SYNC_ENABLED:-false}
   # Data plugins (categories and rules) from the plugin catalog, opt-in.
   # No extra container: the catalog is fetched only when someone opens it.
   PLUGINS_ENABLED: ${PLUGINS_ENABLED:-false}

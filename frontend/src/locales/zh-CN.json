@@ -1602,6 +1602,13 @@
     "perMonth": "每月",
     "perYear": "每年",
     "projectedMarker": "估",
+    "indexMethod": "利率确定方式",
+    "indexMethodAverage": "上月月度平均值",
+    "indexMethodFixing": "重定价日的定盘值",
+    "estimatedMarker": "≈",
+    "estimatedHint": "在您填写银行告知的利率前，按当月 Euribor 平均值估算",
+    "rateToConfirm": "请填写银行通知函中 {{date}} 重定价的利率",
+    "enterRate": "填写利率",
     "projectedHint": "按最新已知的指数值估算",
     "missingRates": "以下重定价日期尚待指数值：{{dates}}"
   },

@@ -403,6 +403,7 @@ JOBS = [
     ("app.tasks.backup_tasks", "_make_session_maker", "_run_scheduled_backups"),
     ("app.tasks.notification_tasks", "_make_session_maker", "_evaluate_all"),
     ("app.tasks.notification_tasks", "_make_session_maker", "_deliver"),
+    ("app.tasks.reference_rate_tasks", "_make_session_maker", "_sync"),
 ]
 
 

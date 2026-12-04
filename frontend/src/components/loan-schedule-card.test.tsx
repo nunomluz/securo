@@ -215,4 +215,43 @@ describe('LoanScheduleCard variable rates', () => {
     fireEvent.click(screen.getByRole('button', { name: t('loans.showSchedule') }))
     expect(screen.getAllByText(t('loans.projectedMarker'))).toHaveLength(1)
   })
+
+  it('marks estimated rates next to the projected ones', async () => {
+    loanSchedule.mockResolvedValue(
+      schedule({
+        installments: installments.map((row) => ({
+          ...row,
+          rate: 3.5,
+          rate_period: 'yearly_nominal' as const,
+          projected_rate: row.number === 3,
+          rate_estimated: row.number >= 2,
+        })),
+      }),
+    )
+    renderWithProviders(<LoanScheduleCard {...props} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: t('loans.showSchedule') }))
+    expect(screen.getAllByText(t('loans.estimatedMarker'))).toHaveLength(2)
+    expect(screen.getAllByText(t('loans.projectedMarker'))).toHaveLength(1)
+  })
+
+  it('asks for the lender rate of a reset to confirm and opens the entry on that date', async () => {
+    loanSchedule.mockResolvedValue(schedule({ rates_to_confirm: ['2024-04-15'] }))
+    const onEnterRate = vi.fn()
+    renderWithProviders(<LoanScheduleCard {...props} canWrite onEnterRate={onEnterRate} />)
+
+    const date = new Date('2024-04-15T00:00:00').toLocaleDateString('en-US')
+    expect(await screen.findByText(t('loans.rateToConfirm', { date }))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: t('loans.enterRate') }))
+    expect(onEnterRate).toHaveBeenCalledWith('2024-04-15')
+  })
+
+  it('shows no rate-entry button to a viewer', async () => {
+    loanSchedule.mockResolvedValue(schedule({ rates_to_confirm: ['2024-04-15'] }))
+    renderWithProviders(<LoanScheduleCard {...props} onEnterRate={vi.fn()} />)
+
+    const date = new Date('2024-04-15T00:00:00').toLocaleDateString('en-US')
+    await screen.findByText(t('loans.rateToConfirm', { date }))
+    expect(screen.queryByRole('button', { name: t('loans.enterRate') })).not.toBeInTheDocument()
+  })
 })

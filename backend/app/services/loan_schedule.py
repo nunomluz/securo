@@ -23,6 +23,10 @@ AMORTIZATION_METHODS = ("price", "sac")
 MAX_TERM_MONTHS = 600
 # A contract period's rate: a fixed rate, or an index plus a spread.
 RATE_TYPES = ("fixed", "indexed")
+# Which published value an indexed reset reads: the monthly average of the month
+# before (the lookback), or the fixing of the reset's own month (known only
+# once published, so the rate is an estimate until then).
+INDEX_METHODS = ("monthly_average", "fixing")
 # CUSTOM has no published values: its rates come only from overrides.
 INDEX_CODES = ("EURIBOR_1M", "EURIBOR_3M", "EURIBOR_6M", "EURIBOR_12M", "CUSTOM")
 INDEX_TENOR_MONTHS = {
@@ -33,6 +37,7 @@ INDEX_TENOR_MONTHS = {
 }
 
 _CENT = Decimal("0.01")
+_INDEX_PRECISION = Decimal("0.001")
 # A projection that ends within this much of zero is treated as paid off: the
 # contract payment is rounded to cents, so a remainder of a few cents is noise.
 _PAYOFF_TOLERANCE = Decimal("1.00")
@@ -75,6 +80,11 @@ class Installment:
     # The rate of a reset whose index value is not known yet: the latest known
     # one is carried forward.
     projected_rate: bool = False
+    # The rate rests on a fixing that is not an exact figure (a fixing-day
+    # index read from the month, not confirmed by an override).
+    rate_estimated: bool = False
+    # For indexed periods, the date an override for this reset would take.
+    rate_reset: Optional[date] = None
 
 
 def build_schedule(
@@ -148,6 +158,8 @@ class ContractTerms:
     reset_anchor_date: Optional[date] = None
     term_end_date: Optional[date] = None
     amortization: Optional[str] = None
+    # None behaves as "monthly_average".
+    index_method: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +182,8 @@ class _Rate(NamedTuple):
     quoted: Decimal
     rate_period: str
     projected: bool
+    estimated: bool = False
+    reset: Optional[date] = None
 
 
 class _Missing(NamedTuple):
@@ -292,15 +306,17 @@ def _resolve_rate(
     # An override applies from its date until the next reset or override.
     in_period = [when for when in overrides if start <= when <= day]
     latest_override = max(in_period) if in_period else None
-    if latest_override is not None and latest_override >= reset:
-        return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, False)
-
-    month = add_months(date(reset.year, reset.month, 1), -terms.lookback_months)
-    months = known_months.get(code, [])
-    value = index_values.get((code, month))
     # A reset counted from an earlier anchor may fall before the period, but an
     # override for it can only be dated from the period's start: report that.
     enterable = max(reset, start)
+    if latest_override is not None and latest_override >= reset:
+        return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, False, False, enterable)
+
+    fixing = terms.index_method == "fixing"
+    lookback = 0 if fixing else terms.lookback_months
+    month = add_months(date(reset.year, reset.month, 1), -lookback)
+    months = known_months.get(code, [])
+    value = index_values.get((code, month))
     projected = False
     if value is None:
         if months and month > months[-1]:
@@ -311,14 +327,15 @@ def _resolve_rate(
             return _Missing(enterable, carry=False)  # a gap in the published values
         elif latest_override is not None:
             # No values for this index at all (CUSTOM): carry the last override.
-            return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, True)
+            return _Rate(overrides[latest_override], _INDEXED_RATE_PERIOD, True, False, enterable)
         else:
             return _Missing(enterable, carry=True)
 
+    value = value.quantize(_INDEX_PRECISION, rounding=ROUND_HALF_UP)
     total = value + (terms.spread or Decimal("0"))
     if terms.floor_at_zero and total < 0:
         total = Decimal("0")
-    return _Rate(total, _INDEXED_RATE_PERIOD, projected)
+    return _Rate(total, _INDEXED_RATE_PERIOD, projected, fixing, enterable)
 
 
 def _instalments_until(first_payment_date: date, number: int, maturity: date) -> int:
@@ -498,6 +515,8 @@ def build_timeline(
                 rate=resolved.quoted,
                 rate_period=resolved.rate_period,
                 projected_rate=resolved.projected,
+                rate_estimated=resolved.estimated,
+                rate_reset=resolved.reset,
             )
         )
         balance -= part

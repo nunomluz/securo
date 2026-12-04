@@ -289,4 +289,49 @@ describe('loan rate type in the account dialog', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(shown))
   })
+
+  it('creating a Euribor loan on the fixing saves the method', async () => {
+    const { user } = renderWithProviders(<AccountsPage />)
+    await openNewLoan(user)
+    await user.selectOptions(field(t('accounts.loanRateType')), 'euribor')
+    expect(field(t('loans.indexMethod'))).toHaveValue('monthly_average')
+    await user.selectOptions(field(t('loans.indexMethod')), 'fixing')
+    fireEvent.change(field(t('accounts.loanFirstPayment')), { target: { value: '2026-03-05' } })
+    fireEvent.change(field(t('loans.spread')), { target: { value: '1' } })
+    await user.click(save())
+
+    await waitFor(() => expect(api.replaceLoanPeriods).toHaveBeenCalledTimes(1))
+    expect(api.replaceLoanPeriods).toHaveBeenCalledWith('new-loan', [
+      { start_date: '2026-03-05', rate_type: 'indexed', index_code: 'EURIBOR_12M', spread: 1, index_method: 'fixing' },
+    ])
+  })
+
+  it('editing a fixing loan shows the fixing, leaves it alone and saves a change of method', async () => {
+    api.list.mockResolvedValue([loan])
+    api.loanPeriods.mockResolvedValue([indexed({ index_method: 'fixing' })])
+    const { user } = renderWithProviders(<AccountsPage />)
+    await openEdit(user)
+
+    await waitFor(() => expect(field(t('loans.indexMethod'))).toHaveValue('fixing'))
+    await user.selectOptions(field(t('loans.indexMethod')), 'monthly_average')
+    await user.click(save())
+
+    await waitFor(() => expect(api.replaceLoanPeriods).toHaveBeenCalledTimes(1))
+    const [period] = api.replaceLoanPeriods.mock.calls[0][1]
+    expect(period).toMatchObject({ index_code: 'EURIBOR_12M', rate_type: 'indexed' })
+    expect(period.index_method).not.toBe('fixing')
+  })
+
+  it('saving an untouched fixing loan sends no periods', async () => {
+    api.list.mockResolvedValue([loan])
+    api.loanPeriods.mockResolvedValue([indexed({ index_method: 'fixing' })])
+    const { user } = renderWithProviders(<AccountsPage />)
+    await openEdit(user)
+
+    await waitFor(() => expect(field(t('loans.indexMethod'))).toHaveValue('fixing'))
+    await user.click(save())
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
+    expect(api.replaceLoanPeriods).not.toHaveBeenCalled()
+  })
 })

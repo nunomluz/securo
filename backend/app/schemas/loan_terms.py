@@ -11,6 +11,8 @@ from app.schemas.account import LoanAmortization, LoanRatePeriod
 RateType = Literal["fixed", "indexed"]
 # Kept equal to loan_schedule.INDEX_CODES (checked by a test).
 IndexCode = Literal["EURIBOR_1M", "EURIBOR_3M", "EURIBOR_6M", "EURIBOR_12M", "CUSTOM"]
+# Kept equal to loan_schedule.INDEX_METHODS (checked by a test).
+IndexMethod = Literal["monthly_average", "fixing"]
 
 
 class LoanContractPeriodInput(BaseModel):
@@ -41,6 +43,10 @@ class LoanContractPeriodInput(BaseModel):
     # A new maturity or amortization method from this period on.
     term_end_date: Optional[date] = None
     amortization: Optional[LoanAmortization] = None
+    # Euribor periods only: the ECB average of the month lookback_months before
+    # the reset (the default), or the rate fixed on the reset day, estimated from
+    # the reset month's average until the bank's is entered.
+    index_method: Optional[IndexMethod] = None
 
 
 class LoanContractPeriodRead(BaseModel):
@@ -56,6 +62,7 @@ class LoanContractPeriodRead(BaseModel):
     reset_anchor_date: Optional[date] = None
     term_end_date: Optional[date] = None
     amortization: Optional[str] = None
+    index_method: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

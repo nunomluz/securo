@@ -1608,6 +1608,13 @@
     "perMonth": "par mois",
     "perYear": "par an",
     "projectedMarker": "est.",
+    "indexMethod": "Comment le taux est fixé",
+    "indexMethodAverage": "Moyenne mensuelle du mois précédent",
+    "indexMethodFixing": "Fixing à la date de révision",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Estimé d’après la moyenne mensuelle de l’Euribor jusqu’à ce que vous saisissiez le taux de votre banque",
+    "rateToConfirm": "Saisissez le taux indiqué dans le courrier de votre banque pour la révision du {{date}}",
+    "enterRate": "Saisir le taux",
     "projectedHint": "Estimé d’après la dernière valeur connue de l’indice",
     "missingRates": "En attente des valeurs de l’indice pour les révisions du : {{dates}}"
   },

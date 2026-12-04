@@ -1602,6 +1602,13 @@
     "perMonth": "per month",
     "perYear": "per year",
     "projectedMarker": "est.",
+    "indexMethod": "How the rate is set",
+    "indexMethodAverage": "Monthly average of the previous month",
+    "indexMethodFixing": "Fixing on the reset date",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Estimated from the month's Euribor average until you enter your bank's rate",
+    "rateToConfirm": "Enter the rate from your bank's letter for the reset of {{date}}",
+    "enterRate": "Enter rate",
     "projectedHint": "Estimated from the latest known index value",
     "missingRates": "Waiting for index values for the resets on: {{dates}}"
   },

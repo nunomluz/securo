@@ -1603,6 +1603,13 @@
     "perMonth": "pro Monat",
     "perYear": "pro Jahr",
     "projectedMarker": "gesch.",
+    "indexMethod": "Wie der Zins festgelegt wird",
+    "indexMethodAverage": "Monatsdurchschnitt des Vormonats",
+    "indexMethodFixing": "Fixing am Anpassungstag",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Geschätzt aus dem Euribor-Monatsdurchschnitt, bis Sie den Zins Ihrer Bank eintragen",
+    "rateToConfirm": "Tragen Sie den Zins aus dem Schreiben Ihrer Bank für die Anpassung am {{date}} ein",
+    "enterRate": "Zins eintragen",
     "projectedHint": "Geschätzt aus dem letzten bekannten Indexwert",
     "missingRates": "Warte auf Indexwerte für die Anpassungen am: {{dates}}"
   },

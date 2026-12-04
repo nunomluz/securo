@@ -1672,6 +1672,13 @@
     "perMonth": "mesačne",
     "perYear": "ročne",
     "projectedMarker": "odh.",
+    "indexMethod": "Ako sa sadzba určuje",
+    "indexMethodAverage": "Mesačný priemer predchádzajúceho mesiaca",
+    "indexMethodFixing": "Fixing v deň úpravy",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Odhad z mesačného priemeru Euriboru, kým nezadáte sadzbu od banky",
+    "rateToConfirm": "Zadajte sadzbu z listu od banky pre úpravu k {{date}}",
+    "enterRate": "Zadať sadzbu",
     "projectedHint": "Odhad podľa poslednej známej hodnoty indexu",
     "missingRates": "Čaká sa na hodnoty indexu pre úpravy k: {{dates}}"
   },

@@ -286,6 +286,15 @@ export default function AccountDetailPage() {
   const isMobile = useIsMobile()
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
+  // The schedule card asks the terms section to open its rate entry on a reset date.
+  // Kept with the loan it was asked on, and dropped on leaving it, so neither another
+  // loan nor a return to this one replays it.
+  const [enterRateFor, setEnterRateFor] = useState<{ accountId: string; date: string; nonce: number } | null>(null)
+  const [enterRateAccountId, setEnterRateAccountId] = useState(id)
+  if (enterRateAccountId !== id) {
+    setEnterRateAccountId(id)
+    setEnterRateFor(null)
+  }
   const [editingTx, setEditingTx] = useState<Transaction | null>(null)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const {
@@ -1528,8 +1537,23 @@ export default function AccountDetailPage() {
 
       {account.type === 'loan' && (
         <>
-          <LoanScheduleCard accountId={account.id} locale={locale} dateLocale={dateLocale} mask={mask} canWrite={canWrite} />
-          <LoanTermsSection accountId={account.id} currency={account.currency} dateLocale={dateLocale} />
+          <LoanScheduleCard
+            accountId={account.id}
+            locale={locale}
+            dateLocale={dateLocale}
+            mask={mask}
+            canWrite={canWrite}
+            onEnterRate={(date) =>
+              setEnterRateFor((prev) => ({ accountId: account.id, date, nonce: (prev?.nonce ?? 0) + 1 }))
+            }
+          />
+          <LoanTermsSection
+            key={account.id}
+            accountId={account.id}
+            currency={account.currency}
+            dateLocale={dateLocale}
+            enterRateFor={enterRateFor?.accountId === account.id ? enterRateFor : null}
+          />
         </>
       )}
 

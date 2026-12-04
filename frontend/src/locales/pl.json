@@ -1657,6 +1657,13 @@
     "perMonth": "miesięcznie",
     "perYear": "rocznie",
     "projectedMarker": "szac.",
+    "indexMethod": "Jak ustalana jest stopa",
+    "indexMethodAverage": "Średnia miesięczna z poprzedniego miesiąca",
+    "indexMethodFixing": "Fixing w dniu aktualizacji",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Szacunek na podstawie miesięcznej średniej Euribor, dopóki nie wpiszesz stopy z banku",
+    "rateToConfirm": "Wpisz stopę z pisma z banku dla aktualizacji z dnia {{date}}",
+    "enterRate": "Wpisz stopę",
     "projectedHint": "Oszacowano na podstawie ostatniej znanej wartości wskaźnika",
     "missingRates": "Oczekiwanie na wartości wskaźnika dla aktualizacji z dnia: {{dates}}"
   },

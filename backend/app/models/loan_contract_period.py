@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, ForeignKey, Numeric, SmallInteger, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Numeric, SmallInteger, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,6 +16,10 @@ class LoanContractPeriod(Base):
     __tablename__ = "loan_contract_periods"
     __table_args__ = (
         UniqueConstraint("loan_account_id", "start_date", name="uq_loan_contract_period_start"),
+        CheckConstraint(
+            "index_method IS NULL OR index_method IN ('monthly_average','fixing')",
+            name="ck_loan_contract_period_index_method",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -37,3 +41,5 @@ class LoanContractPeriod(Base):
     reset_anchor_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     term_end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     amortization: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    # How a Euribor period takes its value: "monthly_average" or "fixing".
+    index_method: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.reports import _add_years
 from app.core.app_clock import app_today
+from app.core.config import get_settings
 from app.core.database import get_async_session
 from app.core.workspace_context import (
     WorkspaceContext,
@@ -35,6 +36,7 @@ from app.schemas.loan_terms import (
 )
 from app.services import account_service, loan_terms_service
 from app.services.fx_rate_service import _resolve_rate
+from app.services.loan_schedule import INDEX_TENOR_MONTHS
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 
@@ -238,6 +240,20 @@ async def adjust_loan_balance(
     return result
 
 
+def _queue_euribor_sync(periods) -> None:
+    """Fetch the Euribor values now when a loan has just got a Euribor period, instead of at the next daily run."""
+    if not get_settings().euribor_sync_enabled:
+        return
+    if not any(p.rate_type == "indexed" and p.index_code in INDEX_TENOR_MONTHS for p in periods):
+        return
+    from app.tasks.reference_rate_tasks import sync_euribor_rates
+
+    try:
+        sync_euribor_rates.delay()
+    except Exception:  # noqa: BLE001 - the schedule picks it up anyway
+        pass
+
+
 @router.get("/{account_id}/loan-periods", response_model=list[LoanContractPeriodRead])
 async def list_loan_periods(
     account_id: uuid.UUID,
@@ -263,6 +279,7 @@ async def replace_loan_periods(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     if periods is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    _queue_euribor_sync(periods)
     return periods
 
 

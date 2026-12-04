@@ -1602,6 +1602,13 @@
     "perMonth": "havonta",
     "perYear": "évente",
     "projectedMarker": "becsl.",
+    "indexMethod": "A kamat meghatározásának módja",
+    "indexMethodAverage": "Az előző hónap havi átlaga",
+    "indexMethodFixing": "Fixing a felülvizsgálat napján",
+    "estimatedMarker": "≈",
+    "estimatedHint": "Becsült érték a havi Euribor-átlagból, amíg meg nem adja a bank kamatát",
+    "rateToConfirm": "Adja meg a bank leveléből a kamatot a(z) {{date}}-i felülvizsgálathoz",
+    "enterRate": "Kamat megadása",
     "projectedHint": "Az index legutóbbi ismert értékéből becsülve",
     "missingRates": "Várakozás az index értékeire ezekhez a felülvizsgálatokhoz: {{dates}}"
   },

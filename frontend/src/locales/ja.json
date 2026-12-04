@@ -1602,6 +1602,13 @@
     "perMonth": "月",
     "perYear": "年",
     "projectedMarker": "推定",
+    "indexMethod": "金利の決め方",
+    "indexMethodAverage": "前月の月間平均",
+    "indexMethodFixing": "見直し日の確定値（フィキシング）",
+    "estimatedMarker": "≈",
+    "estimatedHint": "銀行の金利を入力するまで、その月のユーリボー平均から推定しています",
+    "rateToConfirm": "{{date}}の見直しについて、銀行の通知書に記載された金利を入力してください",
+    "enterRate": "金利を入力",
     "projectedHint": "最後に判明している指標値からの推定",
     "missingRates": "次の見直し日の指標値を待っています：{{dates}}"
   },
