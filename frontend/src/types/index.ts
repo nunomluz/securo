@@ -340,6 +340,8 @@ export interface Account {
   loan_term_months?: number | null
   loan_first_payment_date?: string | null
   loan_amortization?: LoanAmortization | null
+  /** The loan this one refinanced, which was closed when it opened. */
+  refinanced_from_account_id?: string | null
   balance: number
   // Provider balance as reported; reserves are a separate display-only breakdown.
   current_balance: number

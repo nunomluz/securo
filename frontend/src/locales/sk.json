@@ -1633,7 +1633,6 @@
     "refinanceRate": "Úroková sadzba (%)",
     "refinanceTermMonths": "Dĺžka (mesiace)",
     "refinanceFirstPayment": "Dátum prvej splátky",
-    "refinanceDefault": "Predvolené",
     "refinanceContinue": "Pokračovať",
     "refinanceBack": "Späť",
     "refinanceConfirm": "Starý úver bude uzavretý a dňa {{date}} sa zaznamená prevod {{payoff}} z nového úveru na starý.",

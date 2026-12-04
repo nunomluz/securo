@@ -1578,7 +1578,6 @@
     "refinanceRate": "שיעור ריבית (%)",
     "refinanceTermMonths": "תקופה (חודשים)",
     "refinanceFirstPayment": "תאריך התשלום הראשון",
-    "refinanceDefault": "ברירת מחדל",
     "refinanceContinue": "המשך",
     "refinanceBack": "חזרה",
     "refinanceConfirm": "ההלוואה הישנה תיסגר, וב-{{date}} תירשם העברה של {{payoff}} מההלוואה החדשה אל הישנה.",

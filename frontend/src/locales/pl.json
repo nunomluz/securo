@@ -1618,7 +1618,6 @@
     "refinanceRate": "Oprocentowanie (%)",
     "refinanceTermMonths": "Okres (miesiące)",
     "refinanceFirstPayment": "Data pierwszej raty",
-    "refinanceDefault": "Domyślnie",
     "refinanceContinue": "Dalej",
     "refinanceBack": "Wstecz",
     "refinanceConfirm": "Stary kredyt zostanie zamknięty, a {{date}} zostanie zapisany przelew {{payoff}} z nowego kredytu na stary.",

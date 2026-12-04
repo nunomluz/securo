@@ -1569,7 +1569,6 @@
     "refinanceRate": "Tipo de interés (%)",
     "refinanceTermMonths": "Plazo (meses)",
     "refinanceFirstPayment": "Fecha del primer pago",
-    "refinanceDefault": "Predeterminado",
     "refinanceContinue": "Continuar",
     "refinanceBack": "Atrás",
     "refinanceConfirm": "El préstamo anterior se cerrará y se registrará el {{date}} una transferencia de {{payoff}} del nuevo préstamo al anterior.",

@@ -1547,6 +1547,7 @@ export default function AccountDetailPage() {
               {refinancing && (
                 <LoanRefinanceDialog
                   accountId={account.id}
+                  amortization={account.loan_amortization}
                   currency={account.currency}
                   locale={locale}
                   dateLocale={dateLocale}

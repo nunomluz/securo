@@ -1569,7 +1569,6 @@
     "refinanceRate": "Tasso di interesse (%)",
     "refinanceTermMonths": "Durata (mesi)",
     "refinanceFirstPayment": "Data della prima rata",
-    "refinanceDefault": "Predefinito",
     "refinanceContinue": "Continua",
     "refinanceBack": "Indietro",
     "refinanceConfirm": "Il prestito precedente verrà chiuso e il {{date}} verrà registrato un trasferimento di {{payoff}} dal nuovo prestito a quello precedente.",

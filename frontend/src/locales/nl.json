@@ -1565,7 +1565,6 @@
     "refinanceRate": "Rentepercentage (%)",
     "refinanceTermMonths": "Looptijd (maanden)",
     "refinanceFirstPayment": "Datum eerste betaling",
-    "refinanceDefault": "Standaard",
     "refinanceContinue": "Doorgaan",
     "refinanceBack": "Terug",
     "refinanceConfirm": "De oude lening wordt gesloten en op {{date}} wordt een overboeking van {{payoff}} van de nieuwe naar de oude lening vastgelegd.",

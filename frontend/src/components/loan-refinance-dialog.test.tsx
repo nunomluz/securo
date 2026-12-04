@@ -25,12 +25,21 @@ vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 
 const money = (value: number) => formatCurrency(value, 'EUR', 'en-US')
 
-function renderDialog(onClose = vi.fn()) {
+function renderDialog(onClose = vi.fn(), amortization: 'price' | 'sac' | null = null) {
   return renderWithProviders(
     <Routes>
       <Route
         path="/accounts/:id"
-        element={<LoanRefinanceDialog accountId="old" currency="EUR" locale="en-US" dateLocale="en-GB" onClose={onClose} />}
+        element={
+          <LoanRefinanceDialog
+            accountId="old"
+            amortization={amortization}
+            currency="EUR"
+            locale="en-US"
+            dateLocale="en-GB"
+            onClose={onClose}
+          />
+        }
       />
       <Route path="/accounts/new-loan" element={<div>new loan page</div>} />
     </Routes>,
@@ -91,5 +100,40 @@ describe('LoanRefinanceDialog', () => {
     expect(await screen.findByText('new loan page')).toBeInTheDocument()
     // The refinance records a transfer: every money view refreshes, not only the accounts.
     expect(invalidateFinancialQueries).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts from the amortization of the old loan', async () => {
+    renderDialog(vi.fn(), 'sac')
+    await fillForm()
+    expect(screen.getByLabelText(t('loans.amortization'))).toHaveValue('sac')
+    await waitFor(() => expect(screen.getByLabelText(t('loans.refinancePayoff'))).toHaveValue(12345.67))
+
+    fireEvent.click(screen.getByRole('button', { name: t('loans.refinanceContinue') }))
+    fireEvent.click(await screen.findByRole('button', { name: t('loans.refinanceSubmit') }))
+
+    await waitFor(() => expect(refinance).toHaveBeenCalledTimes(1))
+    expect(refinance.mock.calls[0][1]).toMatchObject({ loan_amortization: 'sac' })
+  })
+
+  it('defaults the amortization to price when the old loan has none', async () => {
+    renderDialog()
+    await fillForm()
+    expect(screen.getByLabelText(t('loans.amortization'))).toHaveValue('price')
+  })
+
+  it.each([
+    ['loans.refinanceOriginalAmount', '0'],
+    ['loans.refinanceRate', '101'],
+    ['loans.refinanceRate', '-1'],
+    ['loans.refinanceTermMonths', '601'],
+  ])('holds back %s = %s, which the API refuses', async (label, value) => {
+    renderDialog()
+    await fillForm()
+    await waitFor(() => expect(screen.getByLabelText(t('loans.refinancePayoff'))).toHaveValue(12345.67))
+    expect(screen.getByRole('button', { name: t('loans.refinanceContinue') })).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText(t(label)), { target: { value } })
+
+    expect(screen.getByRole('button', { name: t('loans.refinanceContinue') })).toBeDisabled()
   })
 })

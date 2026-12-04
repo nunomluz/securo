@@ -1563,7 +1563,6 @@
     "refinanceRate": "Interest rate (%)",
     "refinanceTermMonths": "Term (months)",
     "refinanceFirstPayment": "First payment date",
-    "refinanceDefault": "Default",
     "refinanceContinue": "Continue",
     "refinanceBack": "Back",
     "refinanceConfirm": "The old loan will be closed, and a transfer of {{payoff}} from the new loan to the old one will be recorded on {{date}}.",

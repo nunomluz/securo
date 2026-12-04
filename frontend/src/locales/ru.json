@@ -1586,7 +1586,6 @@
     "refinanceRate": "Процентная ставка (%)",
     "refinanceTermMonths": "Срок (месяцы)",
     "refinanceFirstPayment": "Дата первого платежа",
-    "refinanceDefault": "По умолчанию",
     "refinanceContinue": "Продолжить",
     "refinanceBack": "Назад",
     "refinanceConfirm": "Старый кредит будет закрыт, а {{date}} будет записан перевод {{payoff}} с нового кредита на старый.",

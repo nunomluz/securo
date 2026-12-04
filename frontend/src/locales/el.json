@@ -1193,7 +1193,6 @@
     "refinanceRate": "Επιτόκιο (%)",
     "refinanceTermMonths": "Διάρκεια (μήνες)",
     "refinanceFirstPayment": "Ημερομηνία πρώτης δόσης",
-    "refinanceDefault": "Προεπιλογή",
     "refinanceContinue": "Συνέχεια",
     "refinanceBack": "Πίσω",
     "refinanceConfirm": "Το παλιό δάνειο θα κλείσει και στις {{date}} θα καταγραφεί μεταφορά {{payoff}} από το νέο δάνειο στο παλιό.",

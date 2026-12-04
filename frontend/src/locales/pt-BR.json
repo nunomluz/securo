@@ -1569,7 +1569,6 @@
     "refinanceRate": "Taxa de juros (%)",
     "refinanceTermMonths": "Prazo (meses)",
     "refinanceFirstPayment": "Data da primeira parcela",
-    "refinanceDefault": "Padrão",
     "refinanceContinue": "Continuar",
     "refinanceBack": "Voltar",
     "refinanceConfirm": "O empréstimo antigo será encerrado e uma transferência de {{payoff}} do novo empréstimo para o antigo será registrada em {{date}}.",

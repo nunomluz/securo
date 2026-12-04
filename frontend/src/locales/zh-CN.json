@@ -1563,7 +1563,6 @@
     "refinanceRate": "利率（%）",
     "refinanceTermMonths": "期限（月）",
     "refinanceFirstPayment": "首次还款日",
-    "refinanceDefault": "默认",
     "refinanceContinue": "继续",
     "refinanceBack": "返回",
     "refinanceConfirm": "旧贷款将被关闭，并于 {{date}} 记录一笔从新贷款到旧贷款的 {{payoff}} 转账。",

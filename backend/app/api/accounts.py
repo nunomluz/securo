@@ -325,7 +325,12 @@ async def refinance_loan(
     if account is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
     _queue_euribor_sync(data.periods)
-    return account_service.serialize_account(account, None, None)
+    # The new loan already owes the payoff: answer with its balances, as GET does.
+    payload = await account_service.get_account_with_balances(session, account.id, ctx.workspace.id)
+    if payload is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Loan account not found")
+    await _convert_to_primary(session, payload, ctx.user.primary_currency)
+    return payload
 
 
 @router.get("/{account_id}/loan-rate-overrides", response_model=list[LoanRateOverrideRead])

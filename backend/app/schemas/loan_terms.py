@@ -102,10 +102,11 @@ class LoanRefinance(BaseModel):
     because the old loan is closed.
     """
 
-    name: str = Field(min_length=1)
+    # Account.name is 255 characters; a name of spaces alone is no name.
+    name: str = Field(min_length=1, max_length=255, pattern=r"\S")
     # The lender's name has no home on a manual account; it goes in the notes
     # of the settling transfer.
-    institution_name: Optional[str] = None
+    institution_name: Optional[str] = Field(default=None, max_length=255)
     date: date
     payoff_amount: Optional[Decimal] = Field(default=None, gt=0)
     loan_original_amount: Optional[Decimal] = Field(default=None, gt=0)

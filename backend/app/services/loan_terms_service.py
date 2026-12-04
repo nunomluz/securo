@@ -16,12 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
 from app.models.account import Account
+from app.models.category import Category
 from app.models.loan_contract_period import LoanContractPeriod
 from app.models.loan_rate_override import LoanRateOverride
 from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.reference_rate import ReferenceRate
 from app.models.transaction import Transaction
-from app.models.user import User
 from app.schemas.account import AccountCreate
 from app.schemas.loan_terms import (
     LoanContractPeriodInput,
@@ -29,7 +29,7 @@ from app.schemas.loan_terms import (
     LoanRateOverridesReplace,
     LoanRefinance,
 )
-from app.services.fx_rate_service import _resolve_rate
+from app.services.fx_rate_service import rates_in_callers_transaction
 from app.services.loan_schedule import (
     INDEX_TENOR_MONTHS,
     MAX_TERM_MONTHS,
@@ -571,6 +571,27 @@ def next_reset_date(
     return None
 
 
+async def _counted_rows_after(session: AsyncSession, account_id: uuid.UUID, day: date) -> bool:
+    """Whether the account has a row after ``day`` that its balance counts.
+
+    The same rows ``account_service._account_balance_at`` sums: posted, not
+    ignored, and not in an ignored category.
+    """
+    found = await session.scalar(
+        select(Transaction.id)
+        .outerjoin(Category, Transaction.category_id == Category.id)
+        .where(
+            Transaction.account_id == account_id,
+            Transaction.date > day,
+            Transaction.status == "posted",
+            Transaction.is_ignored.is_(False),
+            or_(Transaction.category_id.is_(None), Category.is_ignored.is_(False)),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
 async def refinance(
     session: AsyncSession,
     account_id: uuid.UUID,
@@ -584,14 +605,23 @@ async def refinance(
     loan on ``data.date`` is the disbursement that settles the old debt, and
     the old loan is closed. Returns the new loan, or None when the old one is
     not a loan in this workspace. Raises ValueError, writing nothing, when the
-    old loan is closed or bank-connected, the date is in the future, the
-    payoff is not the whole debt on that date, or the new terms are invalid.
+    old loan is closed or bank-connected, the date is in the future, the old
+    loan has transactions after it, the payoff is not the whole debt on that
+    date, or the new terms are invalid.
     """
     # Local imports: account_service and transaction_service import this module.
     from app.schemas.transaction import TransferCreate
     from app.services import account_service, transaction_service
 
-    old = await account_service.get_account(session, account_id, workspace_id)
+    # The old loan is held until the commit: a second refinance of it waits,
+    # then finds it closed.
+    old = (
+        await session.execute(
+            select(Account)
+            .where(Account.id == account_id, Account.workspace_id == workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     if old is None:
         return None
     if old.type != "loan":
@@ -602,6 +632,13 @@ async def refinance(
         raise ValueError("A bank-connected loan cannot be refinanced here")
     if data.date > app_today():
         raise ValueError("The refinance date cannot be in the future")
+    if await _counted_rows_after(session, old.id, data.date):
+        # The transfer settles the debt on the date; a later row would leave
+        # the closed loan owing, or owed, what it moved.
+        raise ValueError(
+            f"The loan has transactions after {data.date.isoformat()}: refinance on or after"
+            " the last of them, or move them to the new loan first."
+        )
 
     debt = -Decimal(str(await account_service._account_balance_at(session, old.id, data.date, old.currency)))
     debt = debt.quantize(Decimal("0.01"))
@@ -615,15 +652,6 @@ async def refinance(
             " the loan to the lender's figure with \"Update balance\" on the loan's page."
         )
 
-    # Stamping the transfer may fetch a missing FX rate, and that fetch commits
-    # the session. Resolve the rate first, while nothing is pending, so the
-    # writes below stay one transaction. Both legs are in the loan's currency,
-    # so this is the one pair the stamp will look up (`_resolve_rate` is the
-    # resolver `resolve_primary_stamp` uses; fx_rate_service has no public one).
-    user = await session.get(User, user_id)
-    if user is not None:
-        await _resolve_rate(session, old.currency, user.primary_currency, data.date)
-
     create = AccountCreate(
         name=data.name,
         type="loan",
@@ -636,31 +664,37 @@ async def refinance(
         loan_rate_period=data.loan_rate_period,
         loan_term_months=data.loan_term_months,
         loan_first_payment_date=data.loan_first_payment_date,
-        loan_amortization=data.loan_amortization,
+        # A schedule needs an amortization: keep the old loan's unless the
+        # request sets one.
+        loan_amortization=data.loan_amortization or old.loan_amortization or "price",  # ty: ignore[invalid-argument-type]
     )
     notes = f"Lender: {data.institution_name}" if data.institution_name else None
     try:
-        new = await account_service.create_account(session, workspace_id, user_id, create, commit=False)
-        new.refinanced_from_account_id = old.id
-        await replace_periods(
-            session, new.id, workspace_id, LoanContractPeriodsReplace(periods=data.periods), commit=False
-        )
-        await transaction_service.create_transfer(
-            session,
-            workspace_id,
-            user_id,
-            TransferCreate(
-                from_account_id=new.id,
-                to_account_id=old.id,
-                amount=payoff,
-                date=data.date,
-                description=f"Refinance: {old.name} -> {new.name}",
-                notes=notes,
-            ),
-            commit=False,
-        )
-        await account_service.close_account(session, old.id, workspace_id, commit=False)
-        new_id = new.id
+        # Stamping the transfer may fetch a missing FX rate; inside this the
+        # fetch writes in a savepoint instead of committing, so everything
+        # below is one transaction and the lock on the old loan holds.
+        with rates_in_callers_transaction():
+            new = await account_service.create_account(session, workspace_id, user_id, create, commit=False)
+            new.refinanced_from_account_id = old.id
+            await replace_periods(
+                session, new.id, workspace_id, LoanContractPeriodsReplace(periods=data.periods), commit=False
+            )
+            await transaction_service.create_transfer(
+                session,
+                workspace_id,
+                user_id,
+                TransferCreate(
+                    from_account_id=new.id,
+                    to_account_id=old.id,
+                    amount=payoff,
+                    date=data.date,
+                    description=f"Refinance: {old.name} -> {new.name}"[:500],
+                    notes=notes,
+                ),
+                commit=False,
+            )
+            await account_service.close_account(session, old.id, workspace_id, commit=False)
+            new_id = new.id
         await session.commit()
     except BaseException:
         await session.rollback()

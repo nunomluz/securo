@@ -1563,7 +1563,6 @@
     "refinanceRate": "ब्याज दर (%)",
     "refinanceTermMonths": "अवधि (महीने)",
     "refinanceFirstPayment": "पहली किस्त की तारीख़",
-    "refinanceDefault": "डिफ़ॉल्ट",
     "refinanceContinue": "जारी रखें",
     "refinanceBack": "वापस",
     "refinanceConfirm": "पुराना ऋण बंद कर दिया जाएगा, और {{date}} को नए ऋण से पुराने ऋण में {{payoff}} का ट्रांसफ़र दर्ज किया जाएगा।",

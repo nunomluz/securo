@@ -33,12 +33,15 @@ function optionalNumber(value: string): number | null | undefined {
  */
 export function LoanRefinanceDialog({
   accountId,
+  amortization: currentAmortization,
   currency,
   locale,
   dateLocale,
   onClose,
 }: {
   accountId: string
+  /** The old loan's amortization, which the new one starts from. */
+  amortization?: LoanAmortization | null
   currency: string
   locale: string
   /** The app's date locale, for the date in the confirmation. */
@@ -66,7 +69,7 @@ export function LoanRefinanceDialog({
   const [ratePeriod, setRatePeriod] = useState<LoanRatePeriod>('yearly_nominal')
   const [termMonths, setTermMonths] = useState('')
   const [firstPayment, setFirstPayment] = useState('')
-  const [amortization, setAmortization] = useState<LoanAmortization | ''>('')
+  const [amortization, setAmortization] = useState<LoanAmortization>(currentAmortization ?? 'price')
 
   const date = pickedDate ?? today
   // Follows the loan's debt until the person types a payoff.
@@ -82,10 +85,13 @@ export function LoanRefinanceDialog({
     (!today || date <= today) &&
     Number.isFinite(payoff) &&
     payoff > 0 &&
+    // The same bounds the API checks.
     original !== undefined &&
+    (original === null || original > 0) &&
     interest !== undefined &&
+    (interest === null || (interest >= 0 && interest <= 100)) &&
     term !== undefined &&
-    (term === null || (Number.isInteger(term) && term > 0))
+    (term === null || (Number.isInteger(term) && term >= 1 && term <= 600))
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -99,7 +105,7 @@ export function LoanRefinanceDialog({
         loan_rate_period: interest != null ? ratePeriod : null,
         loan_term_months: term ?? null,
         loan_first_payment_date: firstPayment || null,
-        loan_amortization: amortization || null,
+        loan_amortization: amortization,
         periods: [],
       }
       return accounts.refinance(accountId, body)
@@ -186,7 +192,7 @@ export function LoanRefinanceDialog({
                     id="loan-refinance-amount"
                     type="number"
                     step="0.01"
-                    min="0"
+                    min="0.01"
                     value={originalAmount}
                     onChange={(e) => setOriginalAmount(e.target.value)}
                   />
@@ -198,6 +204,7 @@ export function LoanRefinanceDialog({
                     type="number"
                     step="1"
                     min="1"
+                    max="600"
                     value={termMonths}
                     onChange={(e) => setTermMonths(e.target.value)}
                   />
@@ -211,6 +218,7 @@ export function LoanRefinanceDialog({
                     type="number"
                     step="any"
                     min="0"
+                    max="100"
                     value={rate}
                     onChange={(e) => setRate(e.target.value)}
                   />
@@ -245,9 +253,8 @@ export function LoanRefinanceDialog({
                     id="loan-refinance-amortization"
                     className={selectClass}
                     value={amortization}
-                    onChange={(e) => setAmortization(e.target.value as LoanAmortization | '')}
+                    onChange={(e) => setAmortization(e.target.value as LoanAmortization)}
                   >
-                    <option value="">{t('loans.refinanceDefault')}</option>
                     <option value="price">{t('loans.amortizationPrice')}</option>
                     <option value="sac">{t('loans.amortizationSac')}</option>
                   </select>

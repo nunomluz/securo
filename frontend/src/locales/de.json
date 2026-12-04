@@ -1564,7 +1564,6 @@
     "refinanceRate": "Zinssatz (%)",
     "refinanceTermMonths": "Laufzeit (Monate)",
     "refinanceFirstPayment": "Datum der ersten Rate",
-    "refinanceDefault": "Standard",
     "refinanceContinue": "Weiter",
     "refinanceBack": "Zurück",
     "refinanceConfirm": "Der alte Kredit wird geschlossen und am {{date}} wird eine Überweisung von {{payoff}} vom neuen auf den alten Kredit erfasst.",

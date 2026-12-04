@@ -1569,7 +1569,6 @@
     "refinanceRate": "Taux d’intérêt (%)",
     "refinanceTermMonths": "Durée (mois)",
     "refinanceFirstPayment": "Date de la première échéance",
-    "refinanceDefault": "Par défaut",
     "refinanceContinue": "Continuer",
     "refinanceBack": "Retour",
     "refinanceConfirm": "L’ancien prêt sera clôturé et un virement de {{payoff}} du nouveau prêt vers l’ancien sera enregistré le {{date}}.",

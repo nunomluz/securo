@@ -1563,7 +1563,6 @@
     "refinanceRate": "金利（%）",
     "refinanceTermMonths": "期間（月）",
     "refinanceFirstPayment": "初回返済日",
-    "refinanceDefault": "デフォルト",
     "refinanceContinue": "続ける",
     "refinanceBack": "戻る",
     "refinanceConfirm": "古いローンはクローズされ、{{date}}に新しいローンから古いローンへ{{payoff}}の振替が記録されます。",

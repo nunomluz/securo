@@ -1563,7 +1563,6 @@
     "refinanceRate": "Kamatláb (%)",
     "refinanceTermMonths": "Futamidő (hónap)",
     "refinanceFirstPayment": "Az első törlesztés dátuma",
-    "refinanceDefault": "Alapértelmezett",
     "refinanceContinue": "Tovább",
     "refinanceBack": "Vissza",
     "refinanceConfirm": "A régi hitel lezárul, és {{date}} napon rögzítésre kerül {{payoff}} átutalás az új hitelről a régire.",

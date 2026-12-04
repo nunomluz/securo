@@ -293,31 +293,38 @@ async def test_create_transfer_and_close_account_still_commit_by_default(
 
 
 @pytest.mark.asyncio
-async def test_an_fx_fetch_commits_before_any_write_and_a_late_failure_writes_nothing(
+async def test_an_fx_fetch_mid_refinance_does_not_commit_and_a_late_failure_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
     client: AsyncClient,
     auth_headers,
     session: AsyncSession,
+    test_user: User,
 ):
     from app.services import fx_rate_service
 
+    # A primary currency other than the loan's: stamping the transfer needs a
+    # EUR rate nobody has stored, so it fetches one on demand.
+    test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
+    await session.commit()
     old = await _old_loan(client, auth_headers)
     old_id = uuid.UUID(old["id"])
     before = await _counts(session)
 
-    # A missing rate: the fetch commits whatever is pending, like sync_rates does.
-    pending_at_fetch: list[int] = []
+    async def fetch(provider, target):
+        return {"USD": Decimal("1"), "EUR": Decimal("0.9")}
 
-    async def committing_resolve(sess, from_currency, to_currency, target_date=None, **kwargs):
-        # The first lookup fetches (and commits); the rate is stored after that.
-        if pending_at_fetch:
-            return Decimal("1")
-        pending_at_fetch.append(len(sess.new) + len(sess.dirty))
-        await sess.commit()
-        return Decimal("1")
+    monkeypatch.setattr(fx_rate_service, "_fetch", fetch)
 
-    monkeypatch.setattr("app.services.loan_terms_service._resolve_rate", committing_resolve)
-    monkeypatch.setattr(fx_rate_service, "_resolve_rate", committing_resolve)
+    # The request's own session stores the fetched rates: by then the new
+    # loan is written but not committed.
+    accounts_at_fetch: list[int] = []
+    upsert = fx_rate_service._upsert_rates
+
+    async def counting_upsert(sess, *args, **kwargs):
+        accounts_at_fetch.append(await sess.scalar(select(func.count()).select_from(Account)))
+        return await upsert(sess, *args, **kwargs)
+
+    monkeypatch.setattr(fx_rate_service, "_upsert_rates", counting_upsert)
 
     async def failing_close(*args, **kwargs):
         raise ValueError("boom")
@@ -328,9 +335,159 @@ async def test_an_fx_fetch_commits_before_any_write_and_a_late_failure_writes_no
         f"/api/accounts/{old['id']}/refinance", headers=auth_headers, json=_refinance_body()
     )
     assert response.status_code == 422
-    assert pending_at_fetch and pending_at_fetch[0] == 0
+    assert accounts_at_fetch == [before[0] + 1]
+    # Had the fetch committed, the new loan and the transfer would remain.
     assert await _counts(session) == before
     session.expire_all()
     old_row = await session.get(Account, old_id)
     assert old_row is not None
     assert old_row.is_closed is False
+
+
+@pytest.mark.asyncio
+async def test_the_answer_carries_the_new_loans_balance(client: AsyncClient, auth_headers):
+    old = await _old_loan(client, auth_headers)
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance", headers=auth_headers, json=_refinance_body()
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["current_balance"] == -10000
+
+
+@pytest.mark.parametrize("old_amortization", ["sac", None])
+@pytest.mark.asyncio
+async def test_the_new_loan_keeps_the_old_amortization_unless_set(
+    old_amortization, client: AsyncClient, auth_headers
+):
+    old = await _old_loan(client, auth_headers, loan_amortization=old_amortization)
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance",
+        headers=auth_headers,
+        json=_refinance_body(loan_amortization=None),
+    )
+    assert response.status_code == 201, response.text
+    new = response.json()
+    assert new["loan_amortization"] == (old_amortization or "price")
+    schedule = await client.get(f"/api/accounts/{new['id']}/loan-schedule", headers=auth_headers)
+    assert schedule.json()["configured"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_refinance_dated_before_a_later_payment_is_refused(
+    client: AsyncClient, auth_headers, session: AsyncSession
+):
+    old = await _old_loan(client, auth_headers)
+    checking = await client.post(
+        "/api/accounts", headers=auth_headers, json={"name": "Checking", "type": "checking"}
+    )
+    paid = await client.post(
+        "/api/transactions/transfer",
+        headers=auth_headers,
+        json={
+            "from_account_id": checking.json()["id"],
+            "to_account_id": old["id"],
+            "amount": 500,
+            "date": (app_today() - timedelta(days=5)).isoformat(),
+            "description": "Instalment",
+        },
+    )
+    assert paid.status_code in (200, 201), paid.text
+
+    before = await _counts(session)
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance",
+        headers=auth_headers,
+        json=_refinance_body(date=(app_today() - timedelta(days=10)).isoformat()),
+    )
+    assert response.status_code == 422
+    assert "transactions after" in response.json()["detail"]
+    assert await _counts(session) == before
+
+    # On the day of the payment or later the debt is what is left.
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance",
+        headers=auth_headers,
+        json=_refinance_body(date=(app_today() - timedelta(days=5)).isoformat()),
+    )
+    assert response.status_code == 201, response.text
+    assert await _debt(client, auth_headers, response.json()["id"]) == 9500
+    assert await _debt(client, auth_headers, old["id"]) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_loan_that_owes_nothing_is_not_refinanced(
+    client: AsyncClient, auth_headers, session: AsyncSession
+):
+    old = await _old_loan(client, auth_headers, balance=0)
+    before = await _counts(session)
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance", headers=auth_headers, json=_refinance_body()
+    )
+    assert response.status_code == 422
+    assert "owes nothing" in response.json()["detail"]
+    assert await _counts(session) == before
+
+
+@pytest.mark.asyncio
+async def test_a_loan_in_another_workspace_is_404(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_user: User
+):
+    other = Workspace(id=uuid.uuid4(), name="Other", kind="personal", created_by_user_id=test_user.id)
+    session.add(other)
+    await session.flush()
+    loan = Account(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=other.id,
+        name="Their mortgage",
+        type="loan",
+        balance=Decimal("-10000"),
+        currency="EUR",
+    )
+    session.add(loan)
+    await session.commit()
+    before = await _counts(session)
+
+    response = await client.post(
+        f"/api/accounts/{loan.id}/refinance", headers=auth_headers, json=_refinance_body()
+    )
+    assert response.status_code == 404
+    assert await _counts(session) == before
+
+
+@pytest.mark.asyncio
+async def test_the_lender_goes_in_the_transfers_notes(
+    client: AsyncClient, auth_headers, session: AsyncSession
+):
+    old = await _old_loan(client, auth_headers)
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance",
+        headers=auth_headers,
+        json=_refinance_body(institution_name="Banco Novo"),
+    )
+    assert response.status_code == 201, response.text
+    notes = (
+        await session.execute(select(Transaction.notes).where(Transaction.source == "transfer"))
+    ).scalars().all()
+    assert notes == ["Lender: Banco Novo", "Lender: Banco Novo"]
+
+
+@pytest.mark.asyncio
+async def test_long_names_fit_or_are_refused(client: AsyncClient, auth_headers, session: AsyncSession):
+    old = await _old_loan(client, auth_headers, name="O" * 255)
+    for body in (
+        _refinance_body(name="N" * 256),
+        _refinance_body(name="   "),
+        _refinance_body(institution_name="L" * 256),
+    ):
+        response = await client.post(f"/api/accounts/{old['id']}/refinance", headers=auth_headers, json=body)
+        assert response.status_code == 422, body
+
+    response = await client.post(
+        f"/api/accounts/{old['id']}/refinance", headers=auth_headers, json=_refinance_body(name="N" * 255)
+    )
+    assert response.status_code == 201, response.text
+    descriptions = (
+        await session.execute(select(Transaction.description).where(Transaction.source == "transfer"))
+    ).scalars().all()
+    assert descriptions and all(len(d) == 500 for d in descriptions)

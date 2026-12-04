@@ -1586,7 +1586,6 @@
     "refinanceRate": "Відсоткова ставка (%)",
     "refinanceTermMonths": "Строк (місяці)",
     "refinanceFirstPayment": "Дата першого платежу",
-    "refinanceDefault": "За замовчуванням",
     "refinanceContinue": "Продовжити",
     "refinanceBack": "Назад",
     "refinanceConfirm": "Старий кредит буде закрито, а {{date}} буде записано переказ {{payoff}} з нового кредиту на старий.",
