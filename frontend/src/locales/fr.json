@@ -942,6 +942,8 @@
     "removeMortgageAllocation": "Supprimer la répartition",
     "mortgageSaveError": "Impossible d'enregistrer la répartition. Vérifiez que les parts correspondent au montant du paiement.",
     "mortgageSavedSummary": "Totaux enregistrés : {{currency}} {{principal}} de capital ({{principalPercentage}}%) et {{currency}} {{interest}} d'intérêts ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Répartition du paiement : {{principal}}% de capital / {{interest}}% d'intérêts / {{fee}}% de frais",
+    "mortgageSavedSummaryWithFee": "Totaux enregistrés : {{currency}} {{principal}} de capital ({{principalPercentage}}%), {{currency}} {{interest}} d'intérêts ({{interestPercentage}}%) et {{currency}} {{fee}} de frais ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Ce paiement est antérieur au solde enregistré du prêt. Sa répartition est enregistrée, mais la dette n'est pas réduite une seconde fois.",
     "mortgageBalanceFill": "Rempli d'après le solde du prêt de {{balance}} au taux de {{rate}} %. Vérifiez-le avec votre relevé bancaire.",
     "mortgageRateEstimated": "Le taux est une estimation.",

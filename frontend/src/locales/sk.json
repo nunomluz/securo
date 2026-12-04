@@ -953,6 +953,8 @@
     "removeMortgageAllocation": "Odstrániť rozpis",
     "mortgageSaveError": "Rozpis úveru sa nepodarilo uložiť. Skontrolujte, či sa časti rovnajú splátke.",
     "mortgageSavedSummary": "Uložené súčty: {{currency}} {{principal}} istina ({{principalPercentage}}%) a {{currency}} {{interest}} úrok ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Rozdelenie splátky: {{principal}}% istina / {{interest}}% úrok / {{fee}}% poplatok",
+    "mortgageSavedSummaryWithFee": "Uložené súčty: {{currency}} {{principal}} istina ({{principalPercentage}}%), {{currency}} {{interest}} úrok ({{interestPercentage}}%) a {{currency}} {{fee}} poplatok ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Táto splátka predchádza zaznamenanému zostatku úveru. Rozdelenie sa uloží, dlh sa však znova neznižuje.",
     "mortgageBalanceFill": "Vyplnené zo zostatku úveru {{balance}} pri sadzbe {{rate}} %. Skontrolujte to podľa výpisu z banky.",
     "mortgageRateEstimated": "Sadzba je odhad.",

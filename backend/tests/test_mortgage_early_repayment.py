@@ -56,6 +56,9 @@ async def test_an_early_repayment_posts_only_its_principal(
     assert part["kind"] == "early_repayment"
     assert part["fee_amount"] == 50
     assert part["early_effect"] == "reduce_term"
+    totals = response.json()
+    assert (totals["principal_total"], totals["interest_total"], totals["fee_total"]) == (10000, 0, 50)
+    assert round(totals["fee_percentage"], 2) == 0.5
 
     allocation = await session.scalar(
         select(MortgagePaymentAllocation).where(

@@ -942,6 +942,8 @@
     "removeMortgageAllocation": "Rimuovi dettaglio",
     "mortgageSaveError": "Impossibile salvare il dettaglio. Verifica che le parti corrispondano all'importo del pagamento.",
     "mortgageSavedSummary": "Totali salvati: {{currency}} {{principal}} di capitale ({{principalPercentage}}%) e {{currency}} {{interest}} di interessi ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Ripartizione del pagamento: {{principal}}% capitale / {{interest}}% interessi / {{fee}}% commissione",
+    "mortgageSavedSummaryWithFee": "Totali salvati: {{currency}} {{principal}} di capitale ({{principalPercentage}}%), {{currency}} {{interest}} di interessi ({{interestPercentage}}%) e {{currency}} {{fee}} di commissione ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Questo pagamento è precedente al saldo registrato del prestito. La ripartizione viene salvata, ma il debito non viene ridotto di nuovo.",
     "mortgageBalanceFill": "Compilato dal saldo del prestito di {{balance}} al tasso del {{rate}}%. Verificalo con l'estratto conto della banca.",
     "mortgageRateEstimated": "Il tasso è una stima.",

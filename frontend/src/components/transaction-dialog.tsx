@@ -75,7 +75,7 @@ export type TransactionSavePayload = TransactionEditPayload & {
 }
 
 type TransactionAccount = Pick<Account, 'id' | 'name'> & Partial<Pick<Account,
-  'display_name' | 'masked_number' | 'institution_name' | 'institution_logo_url' | 'type' | 'currency' | 'secured_asset_id' | 'loan_kind'
+  'display_name' | 'masked_number' | 'institution_name' | 'institution_logo_url' | 'type' | 'currency' | 'secured_asset_id' | 'loan_kind' | 'connection_id'
 >>
 
 const originBadgeClass = 'max-w-full justify-start whitespace-normal bg-background ps-1 pe-2 text-[11px] font-normal'
@@ -2632,7 +2632,9 @@ function MortgagePaymentEditor({
                 {!suggestion.split.rate_confirmed && ' ' + t('transactions.mortgageRateEstimated')}
               </p>
             )}
-            <p className="text-xs text-muted-foreground">{t('transactions.mortgageSplitPercentages', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount) })}</p>
+            <p className="text-xs text-muted-foreground">{value.kind === 'early_repayment' && Number(value.fee || 0) > 0
+              ? t('transactions.mortgageSplitPercentagesWithFee', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount), fee: percentage(value.fee, paymentAmount) })
+              : t('transactions.mortgageSplitPercentages', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount) })}</p>
           </div>
         )
       })}
@@ -2641,7 +2643,7 @@ function MortgagePaymentEditor({
         {save.isPending ? t('common.saving') : t('transactions.saveMortgageAllocation')}
       </Button>
       {data?.allocations.length ? <Button type="button" size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>{t('transactions.removeMortgageAllocation')}</Button> : null}
-      {data?.allocations.length ? <p className="text-xs text-muted-foreground">{t('transactions.mortgageSavedSummary', { principal: data.principal_total.toFixed(2), interest: data.interest_total.toFixed(2), currency: data.currency, principalPercentage: data.principal_percentage.toFixed(1), interestPercentage: data.interest_percentage.toFixed(1) })}</p> : null}
+      {data?.allocations.length ? <p className="text-xs text-muted-foreground">{t(data.fee_total ? 'transactions.mortgageSavedSummaryWithFee' : 'transactions.mortgageSavedSummary', { principal: data.principal_total.toFixed(2), interest: data.interest_total.toFixed(2), fee: (data.fee_total ?? 0).toFixed(2), currency: data.currency, principalPercentage: data.principal_percentage.toFixed(1), interestPercentage: data.interest_percentage.toFixed(1), feePercentage: (data.fee_percentage ?? 0).toFixed(1) })}</p> : null}
       {data?.allocations.some(row => row.historical) && <p className="text-xs text-muted-foreground">{t('transactions.mortgageHistoricalNote')}</p>}
       {data?.allocations.some(row => row.bank_managed) && <p className="text-xs text-muted-foreground">{t('transactions.mortgageBankManagedNote')}</p>}
       </>}

@@ -1760,7 +1760,10 @@ it('shows propertyName for a secured loan and loan_kind badge for an unsecured l
 })
 
 describe('early repayment in the mortgage breakdown', () => {
-  function renderBreakdown(extraLoans: Account[] = []) {
+  function renderBreakdown(
+    extraLoans: Account[] = [],
+    saved: Partial<Awaited<ReturnType<typeof mortgagePayments.get>>> = {},
+  ) {
     vi.spyOn(currencies, 'list').mockResolvedValue([])
     vi.spyOn(payees, 'list').mockResolvedValue([])
     vi.spyOn(groups, 'list').mockResolvedValue([])
@@ -1775,6 +1778,7 @@ describe('early repayment in the mortgage breakdown', () => {
       interest_total: 0,
       principal_percentage: 0,
       interest_percentage: 0,
+      ...saved,
     })
     const replace = vi.spyOn(mortgagePayments, 'replace').mockResolvedValue({} as never)
     const securedLoan = {
@@ -1814,6 +1818,40 @@ describe('early repayment in the mortgage breakdown', () => {
       fee_amount: 20,
       early_effect: 'reduce_term',
     }]))
+  })
+
+  it('shows the fee in the split as it is typed', async () => {
+    const { user } = renderBreakdown()
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    await user.selectOptions(await screen.findByLabelText(t('transactions.mortgageKind')), 'early_repayment')
+    await user.type(screen.getByLabelText(t('transactions.mortgagePrincipal')), '200')
+    await user.type(screen.getByLabelText(t('transactions.mortgageInterest')), '30')
+    await user.type(screen.getByLabelText(t('transactions.mortgageFee')), '20')
+
+    expect(
+      screen.getByText(t('transactions.mortgageSplitPercentagesWithFee', { principal: '80.0', interest: '12.0', fee: '8.0' })),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the saved fee next to principal and interest', async () => {
+    // A saved breakdown opens on its own.
+    renderBreakdown([], {
+      allocations: [{
+        loan_account_id: 'loan-1', loan_account_name: 'Mortgage', principal_amount: 200, interest_amount: 30,
+        kind: 'early_repayment', fee_amount: 20, early_effect: 'reduce_term', historical: false, bank_managed: false,
+      } as never],
+      principal_total: 200,
+      interest_total: 30,
+      fee_total: 20,
+      principal_percentage: 80,
+      interest_percentage: 12,
+      fee_percentage: 8,
+    })
+
+    expect(await screen.findByText(t('transactions.mortgageSavedSummaryWithFee', {
+      principal: '200.00', interest: '30.00', fee: '20.00', currency: 'USD',
+      principalPercentage: '80.0', interestPercentage: '12.0', feePercentage: '8.0',
+    }))).toBeInTheDocument()
   })
 
   it('sends no part for a loan nothing was typed into, only its kind touched', async () => {

@@ -939,6 +939,8 @@
     "removeMortgageAllocation": "内訳を削除",
     "mortgageSaveError": "内訳を保存できませんでした。内訳の合計が返済額と一致しているか確認してください。",
     "mortgageSavedSummary": "保存した合計: 元金 {{currency}} {{principal}} ({{principalPercentage}}%)、利息 {{currency}} {{interest}} ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "返済の内訳: 元金 {{principal}}% / 利息 {{interest}}% / 手数料 {{fee}}%",
+    "mortgageSavedSummaryWithFee": "保存した合計: 元金 {{currency}} {{principal}} ({{principalPercentage}}%)、利息 {{currency}} {{interest}} ({{interestPercentage}}%)、手数料 {{currency}} {{fee}} ({{feePercentage}}%)",
     "mortgageHistoricalNote": "この返済は記録されているローン残高より前のものです。内訳は保存されますが、残債は再度減額されません。",
     "mortgageBalanceFill": "ローン残高{{balance}}、金利{{rate}}%から入力しました。銀行の明細と照らして確認してください。",
     "mortgageRateEstimated": "金利は推定値です。",

@@ -949,6 +949,8 @@
     "removeMortgageAllocation": "Удалить разбивку",
     "mortgageSaveError": "Не удалось сохранить разбивку. Проверьте, что сумма частей равна платежу.",
     "mortgageSavedSummary": "Сохранённые суммы: {{currency}} {{principal}} основного долга ({{principalPercentage}}%) и {{currency}} {{interest}} процентов ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Разбивка платежа: {{principal}}% основного долга / {{interest}}% процентов / {{fee}}% комиссии",
+    "mortgageSavedSummaryWithFee": "Сохранённые суммы: {{currency}} {{principal}} основного долга ({{principalPercentage}}%), {{currency}} {{interest}} процентов ({{interestPercentage}}%) и {{currency}} {{fee}} комиссии ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Этот платёж предшествует записанному остатку по кредиту. Разбивка сохраняется, но долг повторно не уменьшается.",
     "mortgageBalanceFill": "Заполнено по остатку кредита {{balance}} при ставке {{rate}}%. Сверьте с выпиской из банка.",
     "mortgageRateEstimated": "Ставка приблизительная.",

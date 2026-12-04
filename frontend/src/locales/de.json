@@ -939,6 +939,8 @@
     "removeMortgageAllocation": "Aufteilung entfernen",
     "mortgageSaveError": "Aufteilung konnte nicht gespeichert werden. Prüfen Sie, ob die Teilbeträge die Zahlung ergeben.",
     "mortgageSavedSummary": "Gespeicherte Summen: {{currency}} {{principal}} Tilgung ({{principalPercentage}}%) und {{currency}} {{interest}} Zinsen ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Aufteilung der Zahlung: {{principal}}% Tilgung / {{interest}}% Zinsen / {{fee}}% Gebühr",
+    "mortgageSavedSummaryWithFee": "Gespeicherte Summen: {{currency}} {{principal}} Tilgung ({{principalPercentage}}%), {{currency}} {{interest}} Zinsen ({{interestPercentage}}%) und {{currency}} {{fee}} Gebühr ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Diese Zahlung liegt vor dem erfassten Darlehenssaldo. Die Aufteilung wird gespeichert, die Schuld wird aber nicht erneut verringert.",
     "mortgageBalanceFill": "Aus dem Darlehenssaldo von {{balance}} bei {{rate}} % übernommen. Prüfen Sie es anhand Ihres Kontoauszugs.",
     "mortgageRateEstimated": "Der Zinssatz ist eine Schätzung.",

@@ -67,6 +67,7 @@ def _payment_read(
 ) -> dict:
     principal_total = sum((row.principal_amount for row, _ in rows), Decimal("0.00"))
     interest_total = sum((row.interest_amount for row, _ in rows), Decimal("0.00"))
+    fee_total = sum((row.fee_amount for row, _ in rows), Decimal("0.00"))
     return {
         "payment_transaction_id": payment.id,
         "payment_amount": float(payment.amount),
@@ -75,8 +76,10 @@ def _payment_read(
         "allocations": [_allocation_read(row, loan) for row, loan in rows],
         "principal_total": float(principal_total),
         "interest_total": float(interest_total),
+        "fee_total": float(fee_total),
         "principal_percentage": _percentage(principal_total, payment.amount),
         "interest_percentage": _percentage(interest_total, payment.amount),
+        "fee_percentage": _percentage(fee_total, payment.amount),
     }
 
 

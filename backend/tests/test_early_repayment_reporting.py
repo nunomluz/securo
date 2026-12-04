@@ -589,3 +589,29 @@ async def test_the_transaction_calendar_day_counts_only_the_fee(
     (day,) = [d for d in response.json()["days"] if d["date"] == "2026-06-02"]
     assert day["expense"] == 50.0
     assert day["actual_expense"] == 50.0
+
+
+@pytest.mark.asyncio
+async def test_a_calendar_day_with_only_principal_has_no_expense_mark(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    payment, loan = await _setup(session, test_user, test_workspace, Decimal("10000.00"))
+    saved = await client.put(
+        f"/api/mortgage-payments/{payment.id}",
+        headers=auth_headers,
+        json=_body(loan, 10000, 0, kind="early_repayment", early_effect="reduce_term"),
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = await client.get(
+        "/api/transactions/calendar", headers=auth_headers, params={"month": JUNE}
+    )
+
+    assert response.status_code == 200, response.text
+    (day,) = [d for d in response.json()["days"] if d["date"] == "2026-06-02"]
+    assert (day["expense"], day["has_expense"]) == (0.0, False)
+    assert str(payment.id) in {item["id"] for item in day["items"]}

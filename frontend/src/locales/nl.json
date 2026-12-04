@@ -939,6 +939,8 @@
     "removeMortgageAllocation": "Verdeling verwijderen",
     "mortgageSaveError": "Opslaan mislukt. Controleer of de bedragen samen gelijk zijn aan de betaling.",
     "mortgageSavedSummary": "Opgeslagen: {{currency}} {{principal}} aflossing ({{principalPercentage}}%) en {{currency}} {{interest}} rente ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Verdeling: {{principal}}% aflossing / {{interest}}% rente / {{fee}}% kosten",
+    "mortgageSavedSummaryWithFee": "Opgeslagen: {{currency}} {{principal}} aflossing ({{principalPercentage}}%), {{currency}} {{interest}} rente ({{interestPercentage}}%) en {{currency}} {{fee}} kosten ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Deze betaling is ouder dan de ingevoerde leningstand. De verdeling is opgeslagen, zonder de schuld opnieuw te verlagen.",
     "mortgageBalanceFill": "Ingevuld vanuit het leensaldo van {{balance}} tegen {{rate}}%. Controleer het met je bankafschrift.",
     "mortgageRateEstimated": "De rente is een schatting.",

@@ -775,8 +775,11 @@ export const mortgagePayments = {
     allocations: MortgagePaymentAllocation[]
     principal_total: number
     interest_total: number
+    /** An early repayment's fees; absent from an older server. */
+    fee_total?: number
     principal_percentage: number
     interest_percentage: number
+    fee_percentage?: number
   }> => {
     const { data } = await api.get(`/mortgage-payments/${paymentId}`)
     return data

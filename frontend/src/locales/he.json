@@ -952,6 +952,8 @@
     "removeMortgageAllocation": "הסרת הפירוק",
     "mortgageSaveError": "לא ניתן לשמור את פירוק ההלוואה. ודאו שהחלקים מסתכמים בתשלום.",
     "mortgageSavedSummary": "סכומים שנשמרו: {{currency}} {{principal}} קרן ({{principalPercentage}}%) ו-{{currency}} {{interest}} ריבית ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "חלוקת התשלום: {{principal}}% קרן / {{interest}}% ריבית / {{fee}}% עמלה",
+    "mortgageSavedSummaryWithFee": "סכומים שנשמרו: {{currency}} {{principal}} קרן ({{principalPercentage}}%), {{currency}} {{interest}} ריבית ({{interestPercentage}}%) ו-{{currency}} {{fee}} עמלה ({{feePercentage}}%)",
     "mortgageHistoricalNote": "תשלום זה קודם ליתרת ההלוואה שנרשמה. החלוקה נשמרת, אך החוב לא מופחת שוב.",
     "mortgageBalanceFill": "מולא לפי יתרת ההלוואה של {{balance}} בריבית של {{rate}}%. בדקו אותו מול דף החשבון שלכם.",
     "mortgageRateEstimated": "הריבית היא הערכה.",

@@ -940,6 +940,8 @@
     "removeMortgageAllocation": "Bontás eltávolítása",
     "mortgageSaveError": "A bontást nem sikerült menteni. Ellenőrizze, hogy a részek összege megegyezik a törlesztéssel.",
     "mortgageSavedSummary": "Mentett összegek: {{currency}} {{principal}} tőke ({{principalPercentage}}%) és {{currency}} {{interest}} kamat ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "A törlesztés megoszlása: {{principal}}% tőke / {{interest}}% kamat / {{fee}}% díj",
+    "mortgageSavedSummaryWithFee": "Mentett összegek: {{currency}} {{principal}} tőke ({{principalPercentage}}%), {{currency}} {{interest}} kamat ({{interestPercentage}}%) és {{currency}} {{fee}} díj ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Ez a törlesztés korábbi, mint a rögzített hitelegyenleg. A megosztás mentésre kerül, de a tartozás nem csökken újra.",
     "mortgageBalanceFill": "A hitel {{balance}} összegű egyenlegéből, {{rate}}%-os kamattal kitöltve. Ellenőrizze a bankszámlakivonata alapján.",
     "mortgageRateEstimated": "A kamat becsült érték.",

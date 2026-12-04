@@ -939,6 +939,8 @@
     "removeMortgageAllocation": "移除拆分",
     "mortgageSaveError": "无法保存贷款还款拆分，请确认各部分金额之和等于还款总额。",
     "mortgageSavedSummary": "已保存总额：本金 {{currency}} {{principal}}（{{principalPercentage}}%），利息 {{currency}} {{interest}}（{{interestPercentage}}%）",
+    "mortgageSplitPercentagesWithFee": "还款比例：本金 {{principal}}% / 利息 {{interest}}% / 手续费 {{fee}}%",
+    "mortgageSavedSummaryWithFee": "已保存总额：本金 {{currency}} {{principal}}（{{principalPercentage}}%），利息 {{currency}} {{interest}}（{{interestPercentage}}%），手续费 {{currency}} {{fee}}（{{feePercentage}}%）",
     "mortgageHistoricalNote": "此笔还款早于已记录的贷款余额日期。拆分方案已保存，但不会重复扣减债务余额。",
     "mortgageBalanceFill": "已按贷款余额 {{balance}} 和利率 {{rate}}% 填写。请与银行对账单核对。",
     "mortgageRateEstimated": "该利率为估算值。",

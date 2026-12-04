@@ -370,14 +370,20 @@ async def instalment_split_elsewhere(
 
 
 async def suggest_payment_split(
-    session: AsyncSession, loan: Account, payment_date: date, amount: Decimal
+    session: AsyncSession,
+    loan: Account,
+    payment_date: date,
+    amount: Decimal,
+    *,
+    repaid_before: Decimal = Decimal("0.00"),
 ) -> Optional[SuggestedSplit]:
     """Split a payment to the loan into interest and principal.
 
     The rate is the one the schedule shows for the instalment nearest the
     payment, so the split and the schedule agree; the balance is the ledger's
     before the payment's date, so the payment's own principal entry never
-    counts. None when no instalment falls within the window, the schedule is
+    counts, less ``repaid_before``: principal earlier payments are about to
+    post and the ledger does not have yet (a preview of a batch). None when no instalment falls within the window, the schedule is
     not computed, nothing is owed, a month's interest exceeds the amount, or
     the principal left over would pay off more than is owed (a payoff with a
     fee, say: split by hand).
@@ -391,7 +397,7 @@ async def suggest_payment_split(
     match = nearest_installment(installments, payment_date)
     if match is None or match.rate is None or match.rate_period is None:
         return None
-    balance = await account_service.loan_debt_before(session, loan, payment_date)
+    balance = await account_service.loan_debt_before(session, loan, payment_date) - repaid_before
     if balance <= 0:
         return None
     interest = (balance * loan_schedule.monthly_rate(match.rate, match.rate_period)).quantize(

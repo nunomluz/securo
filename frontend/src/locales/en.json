@@ -939,6 +939,8 @@
     "removeMortgageAllocation": "Remove breakdown",
     "mortgageSaveError": "Could not save loan breakdown. Check that the parts add up to the payment.",
     "mortgageSavedSummary": "Saved totals: {{currency}} {{principal}} principal ({{principalPercentage}}%) and {{currency}} {{interest}} interest ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Payment split: {{principal}}% principal / {{interest}}% interest / {{fee}}% fee",
+    "mortgageSavedSummaryWithFee": "Saved totals: {{currency}} {{principal}} principal ({{principalPercentage}}%), {{currency}} {{interest}} interest ({{interestPercentage}}%) and {{currency}} {{fee}} fee ({{feePercentage}}%)",
     "mortgageHistoricalNote": "This payment predates the recorded loan balance. Its split is saved, but the debt is not reduced again.",
     "mortgageBalanceFill": "Filled in from the loan's balance of {{balance}} at {{rate}}%. Check it against your bank statement.",
     "mortgageRateEstimated": "The rate is an estimate.",

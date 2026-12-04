@@ -159,16 +159,18 @@ async def get_transaction_calendar(
                     day.has_transfer = True
                 elif tx.source != "opening_balance":
                     # Only what counts as P/L: an early repayment's principal
-                    # moved to the loan and is not an expense.
-                    part_amount = amount_primary * ratio * float(pnl_fraction(tx))
+                    # moved to the loan and is not an expense, and a day with
+                    # nothing else gets no expense mark.
+                    share = pnl_fraction(tx)
+                    part_amount = amount_primary * ratio * float(share)
                     if tx.type == "credit":
                         day.income += part_amount
                         day.actual_income += part_amount
-                        day.has_income = True
+                        day.has_income = day.has_income or share > 0
                     else:
                         day.expense += part_amount
                         day.actual_expense += part_amount
-                        day.has_expense = True
+                        day.has_expense = day.has_expense or share > 0
 
         day.actual_count += 1
         day.items.append(
@@ -204,15 +206,17 @@ async def get_transaction_calendar(
                     day.projected_transfer_net += delta
                     day.has_transfer = True
                 elif tx.type == "credit":
-                    part_amount = amount_primary * ratio * float(pnl_fraction(tx))
+                    share = pnl_fraction(tx)
+                    part_amount = amount_primary * ratio * float(share)
                     day.income += part_amount
                     day.projected_income += part_amount
-                    day.has_income = True
+                    day.has_income = day.has_income or share > 0
                 else:
-                    part_amount = amount_primary * ratio * float(pnl_fraction(tx))
+                    share = pnl_fraction(tx)
+                    part_amount = amount_primary * ratio * float(share)
                     day.expense += part_amount
                     day.projected_expense += part_amount
-                    day.has_expense = True
+                    day.has_expense = day.has_expense or share > 0
         day.projected_count += 1
         day.items.append(
             _forecast_item(tx, activity_date, amount_primary, is_transfer, ignored)

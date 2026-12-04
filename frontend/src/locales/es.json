@@ -942,6 +942,8 @@
     "removeMortgageAllocation": "Eliminar desglose",
     "mortgageSaveError": "No se pudo guardar el desglose. Comprueba que las partes sumen el importe del pago.",
     "mortgageSavedSummary": "Totales guardados: {{currency}} {{principal}} de capital ({{principalPercentage}}%) y {{currency}} {{interest}} de intereses ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "División del pago: {{principal}}% capital / {{interest}}% intereses / {{fee}}% comisión",
+    "mortgageSavedSummaryWithFee": "Totales guardados: {{currency}} {{principal}} de capital ({{principalPercentage}}%), {{currency}} {{interest}} de intereses ({{interestPercentage}}%) y {{currency}} {{fee}} de comisión ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Este pago es anterior al saldo registrado del préstamo. Su división se guarda, pero la deuda no se reduce de nuevo.",
     "mortgageBalanceFill": "Rellenado con el saldo del préstamo de {{balance}} al {{rate}} %. Compruébalo con tu extracto bancario.",
     "mortgageRateEstimated": "El tipo es una estimación.",

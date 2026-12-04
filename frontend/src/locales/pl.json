@@ -951,6 +951,8 @@
     "removeMortgageAllocation": "Usuń rozbicie",
     "mortgageSaveError": "Nie udało się zapisać rozbicia. Sprawdź, czy części sumują się do kwoty raty.",
     "mortgageSavedSummary": "Zapisane sumy: {{currency}} {{principal}} kapitału ({{principalPercentage}}%) i {{currency}} {{interest}} odsetek ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Podział raty: {{principal}}% kapitału / {{interest}}% odsetek / {{fee}}% opłaty",
+    "mortgageSavedSummaryWithFee": "Zapisane sumy: {{currency}} {{principal}} kapitału ({{principalPercentage}}%), {{currency}} {{interest}} odsetek ({{interestPercentage}}%) i {{currency}} {{fee}} opłaty ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Ta rata jest wcześniejsza niż zapisane saldo kredytu. Podział zostaje zapisany, ale dług nie jest ponownie pomniejszany.",
     "mortgageBalanceFill": "Uzupełniono na podstawie salda kredytu {{balance}} przy oprocentowaniu {{rate}}%. Sprawdź to z wyciągiem bankowym.",
     "mortgageRateEstimated": "Oprocentowanie jest szacunkowe.",

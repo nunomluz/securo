@@ -1162,12 +1162,17 @@ class _LoanSplitPlan:
 
 
 async def _plan_loan_split(
-    session: AsyncSession, transaction: Transaction, loan_id: uuid.UUID
+    session: AsyncSession,
+    transaction: Transaction,
+    loan_id: uuid.UUID,
+    repaid_before: Decimal = Decimal("0.00"),
 ) -> Optional[_LoanSplitPlan]:
     """The split a rule would make on `transaction`, read-only; None for none.
 
     The conditions `split_loan_payment` checks before it writes, shared with
     the rule preview so it counts exactly the rows saving would split.
+    `repaid_before` is principal earlier rows of the preview would post
+    before this row's date.
     """
     if (
         transaction.id is None
@@ -1196,7 +1201,7 @@ async def _plan_loan_split(
         return None
     amount = Decimal(str(transaction.amount))
     suggestion = await mortgage_service.suggest_payment_split(
-        session, loan, transaction.date, amount
+        session, loan, transaction.date, amount, repaid_before=repaid_before
     )
     if suggestion is None or not suggestion.rate_confirmed:
         return None
@@ -1309,18 +1314,25 @@ async def _rows_rule_would_split(
 
     The same order and checks; a row matched to an instalment an earlier
     row would take is left out, as saving would leave it once that earlier
-    row's split is in.
+    row's split is in. Each row sees the debt less the principal earlier
+    rows would post on earlier days, as it will once those are in.
     """
     taken: set[tuple[uuid.UUID, date]] = set()
+    posted: dict[uuid.UUID, list[tuple[date, Decimal]]] = {}
     rows: set[uuid.UUID] = set()
     for tx, loan_id in sorted(candidates, key=_payment_order):
-        plan = await _plan_loan_split(session, tx, loan_id)
+        repaid = sum(
+            (amount for day, amount in posted.get(loan_id, []) if day < tx.date),
+            Decimal("0.00"),
+        )
+        plan = await _plan_loan_split(session, tx, loan_id, repaid)
         if plan is None:
             continue
         instalment = (plan.loan.id, plan.suggestion.due_date)
         if instalment in taken:
             continue
         taken.add(instalment)
+        posted.setdefault(loan_id, []).append((tx.date, plan.suggestion.principal))
         rows.add(tx.id)
     return rows
 

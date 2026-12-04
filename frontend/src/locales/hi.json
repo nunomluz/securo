@@ -939,6 +939,8 @@
     "removeMortgageAllocation": "विवरण हटाएँ",
     "mortgageSaveError": "ऋण विवरण सहेजा नहीं जा सका। जाँचें कि हिस्सों का योग भुगतान के बराबर है।",
     "mortgageSavedSummary": "सहेजा गया कुल: {{currency}} {{principal}} मूलधन ({{principalPercentage}}%) और {{currency}} {{interest}} ब्याज ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "भुगतान का विभाजन: {{principal}}% मूलधन / {{interest}}% ब्याज / {{fee}}% शुल्क",
+    "mortgageSavedSummaryWithFee": "सहेजा गया कुल: {{currency}} {{principal}} मूलधन ({{principalPercentage}}%), {{currency}} {{interest}} ब्याज ({{interestPercentage}}%) और {{currency}} {{fee}} शुल्क ({{feePercentage}}%)",
     "mortgageHistoricalNote": "यह भुगतान दर्ज किए गए ऋण शेष से पहले का है। इसका विभाजन सहेजा गया है, पर ऋण दोबारा कम नहीं किया जाता।",
     "mortgageBalanceFill": "ऋण की {{balance}} की शेष राशि पर {{rate}}% की दर से भरा गया। इसे अपने बैंक स्टेटमेंट से मिलाकर देख लें।",
     "mortgageRateEstimated": "दर एक अनुमान है।",

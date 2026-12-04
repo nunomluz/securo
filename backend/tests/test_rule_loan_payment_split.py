@@ -488,6 +488,40 @@ async def test_a_payment_created_by_hand_is_split(
 
 
 @pytest.mark.asyncio
+async def test_a_transfer_leg_created_by_hand_is_not_split(
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+):
+    checking = await _checking(session, test_user, test_workspace)
+    savings = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    await _rule(session, test_user, test_workspace, loan.id)
+    # The money arrived in another account of the person's on the same day.
+    await _payment(session, savings, kind="credit")
+
+    response = await client.post(
+        "/api/transactions",
+        headers=auth_headers,
+        json={
+            "account_id": str(checking.id),
+            "description": BANK_TEXT,
+            "amount": "600.00",
+            "date": PAID.isoformat(),
+            "type": "debit",
+            "currency": "EUR",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["transfer_pair_id"] is not None
+    assert await _allocations(session, uuid.UUID(response.json()["id"])) == []
+    assert await _principal_entries(session, loan) == []
+
+
+@pytest.mark.asyncio
 async def test_a_pending_payment_is_split_once_it_posts(
     session: AsyncSession, test_user: User, test_workspace: Workspace
 ):
@@ -1283,6 +1317,29 @@ async def test_the_preview_and_the_save_pick_the_same_of_two_payments_on_one_day
     assert saved == 1
     assert [a.kind for a in await _allocations(session, first.id)] == ["regular"]
     assert await _allocations(session, second.id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_preview_counts_what_an_earlier_payment_leaves_owed(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+):
+    checking = await _checking(session, test_user, test_workspace)
+    loan = await _loan(session, test_user, test_workspace)
+    # 1,000.00 left: April's principal leaves less than May's would repay.
+    await _payment(session, loan, day=date(2024, 1, 15), amount="99000.00", kind="credit")
+    april = await _payment(session, checking, day=APRIL)
+    may = await _payment(session, checking)
+    rule = await _rule(session, test_user, test_workspace, loan.id)
+
+    preview = await rule_service.preview_rule(
+        session, test_workspace.id, rule.conditions_op, rule.conditions, rule.actions
+    )
+    saved = await rule_service.apply_single_rule(session, test_workspace.id, rule)
+
+    changes = {item.id: item.will_change for item in preview.sample}
+    assert (changes[april.id], changes[may.id]) == (True, False)
+    assert (preview.will_change, saved) == (1, 1)
+    assert await _allocations(session, may.id) == []
 
 
 @pytest.mark.asyncio

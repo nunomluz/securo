@@ -949,6 +949,8 @@
     "removeMortgageAllocation": "Вилучити розподіл",
     "mortgageSaveError": "Не вдалося зберегти розподіл. Перевірте, чи сума частин дорівнює платежу.",
     "mortgageSavedSummary": "Збережені суми: {{currency}} {{principal}} основної суми ({{principalPercentage}}%) і {{currency}} {{interest}} відсотків ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Розподіл платежу: {{principal}}% основної суми / {{interest}}% відсотків / {{fee}}% комісії",
+    "mortgageSavedSummaryWithFee": "Збережені суми: {{currency}} {{principal}} основної суми ({{principalPercentage}}%), {{currency}} {{interest}} відсотків ({{interestPercentage}}%) і {{currency}} {{fee}} комісії ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Цей платіж передує записаному залишку за кредитом. Розподіл збережено, але борг повторно не зменшується.",
     "mortgageBalanceFill": "Заповнено за залишком кредиту {{balance}} за ставкою {{rate}}%. Звірте з випискою з банку.",
     "mortgageRateEstimated": "Ставка приблизна.",

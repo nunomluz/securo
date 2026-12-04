@@ -941,6 +941,8 @@
     "removeMortgageAllocation": "Remover detalhamento",
     "mortgageSaveError": "Não foi possível salvar. Confira se as parcelas somam o valor do pagamento.",
     "mortgageSavedSummary": "Total salvo: {{currency}} {{principal}} de amortização ({{principalPercentage}}%) e {{currency}} {{interest}} de juros ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Divisão do pagamento: {{principal}}% amortização / {{interest}}% juros / {{fee}}% taxa",
+    "mortgageSavedSummaryWithFee": "Total salvo: {{currency}} {{principal}} de amortização ({{principalPercentage}}%), {{currency}} {{interest}} de juros ({{interestPercentage}}%) e {{currency}} {{fee}} de taxa ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Este pagamento é anterior ao saldo registrado do empréstimo. A divisão foi salva sem reduzir a dívida novamente.",
     "mortgageBalanceFill": "Preenchido com o saldo devedor do financiamento de {{balance}} à taxa de {{rate}}%. Confira com o extrato do seu banco.",
     "mortgageRateEstimated": "A taxa é uma estimativa.",

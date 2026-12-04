@@ -1309,6 +1309,8 @@
     "removeMortgageAllocation": "Αφαίρεση ανάλυσης",
     "mortgageSaveError": "Δεν ήταν δυνατή η αποθήκευση της ανάλυσης. Ελέγξτε ότι τα μέρη αθροίζουν στο ποσό της πληρωμής.",
     "mortgageSavedSummary": "Αποθηκευμένα σύνολα: {{currency}} {{principal}} κεφάλαιο ({{principalPercentage}}%) και {{currency}} {{interest}} τόκοι ({{interestPercentage}}%)",
+    "mortgageSplitPercentagesWithFee": "Κατανομή πληρωμής: {{principal}}% κεφάλαιο / {{interest}}% τόκοι / {{fee}}% προμήθεια",
+    "mortgageSavedSummaryWithFee": "Αποθηκευμένα σύνολα: {{currency}} {{principal}} κεφάλαιο ({{principalPercentage}}%), {{currency}} {{interest}} τόκοι ({{interestPercentage}}%) και {{currency}} {{fee}} προμήθεια ({{feePercentage}}%)",
     "mortgageHistoricalNote": "Αυτή η πληρωμή προηγείται του καταγεγραμμένου υπολοίπου του δανείου. Η κατανομή αποθηκεύεται, αλλά το χρέος δεν μειώνεται ξανά.",
     "mortgageBalanceFill": "Συμπληρώθηκε από το υπόλοιπο του δανείου {{balance}} με επιτόκιο {{rate}}%. Ελέγξτε το με το αντίγραφο κίνησης της τράπεζάς σας.",
     "mortgageRateEstimated": "Το επιτόκιο είναι εκτίμηση.",
