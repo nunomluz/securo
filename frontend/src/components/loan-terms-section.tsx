@@ -14,6 +14,13 @@ import { extractApiError } from '@/lib/api-errors'
 import type { LoanAmortization, LoanContractPeriod, LoanIndexCode, LoanRateOverride, LoanRatePeriod } from '@/types'
 
 const INDEX_CODES: LoanIndexCode[] = ['EURIBOR_1M', 'EURIBOR_3M', 'EURIBOR_6M', 'EURIBOR_12M', 'CUSTOM']
+// A Euribor period without reset_months resets at its tenor.
+const INDEX_TENOR_MONTHS: Partial<Record<LoanIndexCode, number>> = {
+  EURIBOR_1M: 1,
+  EURIBOR_3M: 3,
+  EURIBOR_6M: 6,
+  EURIBOR_12M: 12,
+}
 const RATE_PERIODS: { value: LoanRatePeriod; key: string }[] = [
   { value: 'monthly', key: 'loans.ratePeriodMonthly' },
   { value: 'yearly_effective', key: 'loans.ratePeriodYearlyEffective' },
@@ -405,7 +412,7 @@ export function LoanTermsSection({ accountId, dateLocale }: { accountId: string;
     return t('loans.periodIndexedSummary', {
       index: indexLabel(period.index_code ?? 'CUSTOM', t('loans.indexCustom')),
       spread: `${spread > 0 ? '+' : ''}${spread}`,
-      months: period.reset_months ?? '—',
+      months: period.reset_months ?? INDEX_TENOR_MONTHS[period.index_code ?? 'CUSTOM'] ?? '—',
     })
   }
 

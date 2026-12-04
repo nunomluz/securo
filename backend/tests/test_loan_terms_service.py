@@ -5,9 +5,11 @@ from typing import get_args
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
+from app.models.loan_contract_period import LoanContractPeriod
 from app.models.reference_rate import ReferenceRate
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
@@ -239,6 +241,8 @@ async def test_a_mixed_loan_reports_the_rate_in_force_and_the_next_reset(
         ([_indexed(FIRST, "CUSTOM")], "reset_months"),
         ([_indexed(FIRST, reset_anchor_date=date(2025, 2, 15))], "reset_anchor_date"),
         ([_fixed(FIRST, term_end_date=date(2075, 1, 15))], "600 months"),
+        # First charged by the instalment due on Jul 15, which it cannot end before.
+        ([_fixed(date(2025, 6, 15), term_end_date=date(2025, 7, 14))], "first instalment, due 2025-07-15"),
     ],
     ids=[
         "start-before-first-payment",
@@ -248,6 +252,7 @@ async def test_a_mixed_loan_reports_the_rate_in_force_and_the_next_reset(
         "custom-without-reset-months",
         "anchor-after-start",
         "term-beyond-600-months",
+        "term-ending-before-its-first-instalment",
     ],
 )
 async def test_periods_are_validated_together(
@@ -491,3 +496,145 @@ async def test_reference_rates_are_readable_by_any_token(
     assert (await client.get("/api/reference-rates", params={"index_code": "NOPE"}, headers=bearer)).status_code == 422
     assert (await client.get("/api/reference-rates", headers=bearer)).status_code == 422
     assert (await client.get("/api/reference-rates", params={"index_code": "CUSTOM"})).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_period_may_end_on_its_first_instalment(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    loan = await _loan(client, auth_headers)
+    account_id = uuid.UUID(loan["id"])
+
+    saved = await loan_terms_service.replace_periods(
+        session,
+        account_id,
+        test_workspace.id,
+        _periods(_fixed(FIRST, term_end_date=FIRST), _fixed(date(2025, 6, 15), term_end_date=date(2025, 7, 15))),
+    )
+
+    assert saved is not None and len(saved) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_custom_rate_missing_at_the_loan_start_is_filled_by_an_override_there(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    loan = await _loan(client, auth_headers, loan_interest_rate=None, loan_rate_period=None)
+    account_id = uuid.UUID(loan["id"])
+    # An anchor on the first payment, after the loan starts on Dec 15.
+    await loan_terms_service.replace_periods(
+        session,
+        account_id,
+        test_workspace.id,
+        _periods(_indexed(FIRST, "CUSTOM", "0", reset_months=6, reset_anchor_date=FIRST)),
+    )
+    await loan_terms_service.replace_overrides(
+        session, account_id, test_workspace.id, _overrides({"effective_date": FIRST, "rate": "4"})
+    )
+
+    body = (await _schedule(client, auth_headers, loan)).json()
+    assert body["missing_rates"] == ["2024-12-15"]
+
+    await loan_terms_service.replace_overrides(
+        session,
+        account_id,
+        test_workspace.id,
+        _overrides({"effective_date": date(2024, 12, 15), "rate": "3"}, {"effective_date": FIRST, "rate": "4"}),
+    )
+
+    body = (await _schedule(client, auth_headers, loan)).json()
+    assert body["missing_rates"] == []
+    assert [row["rate"] for row in body["installments"][:3]] == [3, 4, 4]
+
+
+async def _patch(client: AsyncClient, headers: dict, loan: dict, **changes):
+    return await client.patch(f"/api/accounts/{loan['id']}", headers=headers, json=changes)
+
+
+async def _starts(session: AsyncSession, loan: dict, workspace: Workspace) -> list[date]:
+    result = await session.execute(
+        select(LoanContractPeriod.start_date)
+        .where(
+            LoanContractPeriod.loan_account_id == uuid.UUID(loan["id"]),
+            LoanContractPeriod.workspace_id == workspace.id,
+        )
+        .order_by(LoanContractPeriod.start_date)
+    )
+    return list(result.scalars())
+
+
+@pytest.mark.asyncio
+async def test_moving_the_first_payment_moves_the_period_from_the_first_payment(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    loan = await _loan(client, auth_headers, loan_interest_rate=None, loan_rate_period=None)
+    account_id = uuid.UUID(loan["id"])
+    await loan_terms_service.replace_periods(
+        session, account_id, test_workspace.id, _periods(_indexed(FIRST), _fixed(date(2026, 1, 15)))
+    )
+
+    response = await _patch(client, auth_headers, loan, loan_first_payment_date="2025-02-15")
+
+    assert response.status_code == 200, response.text
+    assert await _starts(session, loan, test_workspace) == [date(2025, 2, 15), date(2026, 1, 15)]
+    body = (await _schedule(client, auth_headers, loan)).json()
+    assert body["missing"] == []
+    assert body["missing_rates"] == ["2025-01-15"]
+
+
+@pytest.mark.asyncio
+async def test_moving_the_first_payment_past_a_later_period_is_refused(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    loan = await _loan(client, auth_headers)
+    account_id = uuid.UUID(loan["id"])
+    await loan_terms_service.replace_periods(
+        session, account_id, test_workspace.id, _periods(_fixed(date(2025, 6, 15)))
+    )
+
+    response = await _patch(client, auth_headers, loan, loan_first_payment_date="2025-07-15")
+    assert response.status_code == 400, response.text
+    assert "2025-06-15" in response.json()["detail"]
+    # Up to the period's start, it stays where it was.
+    for moved in ("2025-03-15", "2025-06-15"):
+        response = await _patch(client, auth_headers, loan, loan_first_payment_date=moved)
+        assert response.status_code == 200, response.text
+        assert await _starts(session, loan, test_workspace) == [date(2025, 6, 15)]
+
+
+@pytest.mark.asyncio
+async def test_a_moved_period_cannot_strand_an_override(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    loan = await _loan(client, auth_headers, loan_interest_rate=None, loan_rate_period=None)
+    account_id = uuid.UUID(loan["id"])
+    await loan_terms_service.replace_periods(session, account_id, test_workspace.id, _periods(_indexed(FIRST)))
+    await loan_terms_service.replace_overrides(
+        session, account_id, test_workspace.id, _overrides({"effective_date": date(2024, 12, 15), "rate": "3"})
+    )
+
+    response = await _patch(client, auth_headers, loan, loan_first_payment_date="2025-03-15")
+
+    assert response.status_code == 400, response.text
+    assert "2024-12-15" in response.json()["detail"]
+    assert await _starts(session, loan, test_workspace) == [FIRST]
+    assert (await client.get(f"/api/accounts/{loan['id']}", headers=auth_headers)).json()[
+        "loan_first_payment_date"
+    ] == FIRST.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_a_loan_with_periods_keeps_its_type_and_first_payment(
+    client: AsyncClient, auth_headers, session: AsyncSession, test_workspace: Workspace
+):
+    loan = await _loan(client, auth_headers)
+    await loan_terms_service.replace_periods(
+        session, uuid.UUID(loan["id"]), test_workspace.id, _periods(_fixed(date(2025, 6, 15)))
+    )
+
+    retyped = await _patch(client, auth_headers, loan, type="checking")
+    cleared = await _patch(client, auth_headers, loan, loan_first_payment_date=None)
+
+    assert retyped.status_code == 400 and "contract periods" in retyped.json()["detail"]
+    assert cleared.status_code == 400 and "first payment date" in cleared.json()["detail"]
+

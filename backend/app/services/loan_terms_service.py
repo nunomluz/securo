@@ -25,22 +25,34 @@ from app.services.loan_schedule import (
     ContractTerms,
     EarlyRepayment,
     add_months,
+    first_due,
+    first_reset,
     period_start,
-    reset_anchor,
+    reset_every,
+    reset_on,
 )
 
 # An indexed period quotes index + spread as a nominal yearly rate.
 INDEXED_RATE_PERIOD = "yearly_nominal"
 
 
-async def _loan(session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID) -> Optional[Account]:
-    result = await session.execute(
-        select(Account).where(
-            Account.id == account_id,
-            Account.workspace_id == workspace_id,
-            Account.type == "loan",
-        )
+async def _loan(
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    *,
+    for_update: bool = False,
+) -> Optional[Account]:
+    query = select(Account).where(
+        Account.id == account_id,
+        Account.workspace_id == workspace_id,
+        Account.type == "loan",
     )
+    if for_update:
+        # Periods and overrides are checked against each other: a writer of
+        # either holds the loan so the other waits for its commit.
+        query = query.with_for_update()
+    result = await session.execute(query)
     return result.scalar_one_or_none()
 
 
@@ -121,8 +133,14 @@ def _period_rows(
                 f"The period from {start} starts before the first payment ({first_payment.isoformat()})"
             )
         if period.term_end_date is not None:
-            if period.term_end_date < period.start_date:
-                raise ValueError(f"The period from {start} has a term_end_date before its start")
+            # The period first charges the instalment after its interest
+            # period starts: it cannot end before that instalment is due.
+            charged_from = first_due(period.start_date, first_payment)
+            if period.term_end_date < charged_from:
+                raise ValueError(
+                    f"The period from {start} has a term_end_date before its first instalment, "
+                    f"due {charged_from.isoformat()}"
+                )
             if period.term_end_date > add_months(first_payment, MAX_TERM_MONTHS - 1):
                 raise ValueError(
                     f"The period from {start} has a term_end_date beyond {MAX_TERM_MONTHS} months of payments"
@@ -182,6 +200,59 @@ async def list_periods(
     return await _periods(session, account_id, workspace_id)
 
 
+async def follow_account_change(
+    session: AsyncSession, account: Account, new_type: str, new_first_payment: Optional[date]
+) -> None:
+    """Keep a loan's contract periods in step with an edit of the account.
+
+    A loan with periods keeps its type. When its first payment date moves, the
+    period from the first payment (it covers the loan from its start) moves
+    with it. Raises ValueError, changing nothing, when another period or a rate
+    override would then fall before the loan starts or outside an indexed
+    period: those are changed on the loan page first.
+    """
+    periods = await _periods(session, account.id, account.workspace_id)
+    if not periods:
+        return
+    if new_type != "loan":
+        raise ValueError("Remove this loan's contract periods before changing its type")
+    old_first = account.loan_first_payment_date
+    if new_first_payment == old_first:
+        return
+    if new_first_payment is None:
+        raise ValueError("A loan with contract periods needs a first payment date")
+    moving = [p for p in periods if old_first is not None and p.start_date <= old_first]
+    staying = [p for p in periods if p not in moving]
+    before = [p for p in staying if p.start_date < new_first_payment or (moving and p.start_date == new_first_payment)]
+    if before:
+        raise ValueError(
+            f"The contract period from {before[0].start_date.isoformat()} would start before the "
+            f"first payment on {new_first_payment.isoformat()}: change the periods first"
+        )
+    for period in moving:
+        if period.term_end_date is not None and period.term_end_date < new_first_payment:
+            raise ValueError(
+                f"The contract period's new end date ({period.term_end_date.isoformat()}) would be "
+                f"before the first payment on {new_first_payment.isoformat()}: change the periods first"
+            )
+    # Checked on unsaved copies, so a refusal leaves the stored periods as they were.
+    moved = [
+        LoanContractPeriod(
+            start_date=new_first_payment if p in moving else p.start_date, rate_type=p.rate_type
+        )
+        for p in periods
+    ]
+    overrides = await _overrides(session, account.id, account.workspace_id)
+    orphaned = _orphaned([o.effective_date for o in overrides], moved, new_first_payment)
+    if orphaned:
+        listed = ", ".join(day.isoformat() for day in orphaned)
+        raise ValueError(
+            f"Rate overrides on {listed} would no longer sit in an indexed period; remove them first"
+        )
+    for period in moving:
+        period.start_date = new_first_payment
+
+
 async def replace_periods(
     session: AsyncSession,
     account_id: uuid.UUID,
@@ -196,7 +267,7 @@ async def replace_periods(
     a rate override would no longer sit in an indexed period. ``commit=False``
     only flushes, for a caller that owns the transaction.
     """
-    account = await _loan(session, account_id, workspace_id)
+    account = await _loan(session, account_id, workspace_id, for_update=True)
     if account is None:
         return None
     rows = _period_rows(account, workspace_id, data)
@@ -248,7 +319,7 @@ async def replace_overrides(
     Each override must fall in an indexed period: on or after its start and
     before the next period's. Raises ValueError, writing nothing, otherwise.
     """
-    account = await _loan(session, account_id, workspace_id)
+    account = await _loan(session, account_id, workspace_id, for_update=True)
     if account is None:
         return None
     days = [override.effective_date for override in data.overrides]
@@ -312,9 +383,12 @@ def _first_index_months(
         code = period.index_code
         if period.rate_type != "indexed" or code not in INDEX_TENOR_MONTHS:
             continue
-        # Every reset is on or after the anchor (the start by default).
-        anchor = reset_anchor(period, first_payment_date)
-        month = add_months(anchor.replace(day=1), -period.lookback_months)
+        every = reset_every(period)
+        if every is None:
+            continue
+        # Every reset the period reads is on or after this one.
+        first = first_reset(period, first_payment_date, every)
+        month = add_months(first.replace(day=1), -period.lookback_months)
         earliest[code] = min(month, earliest.get(code, month))
     return earliest
 
@@ -377,28 +451,33 @@ async def schedule_inputs(
 
 
 def next_reset_date(
-    terms: Sequence[ContractTerms], today: date, last_due: date, first_payment_date: date
+    terms: Sequence[ContractTerms], today: date, last_start: date, first_payment_date: date
 ) -> Optional[date]:
-    """The first date on or after ``today`` (and by ``last_due``) an indexed rate is set.
+    """The first date on or after ``today`` an indexed rate is set, if a loan pays it.
 
-    That is an indexed period's start, or a reset inside it counted every
-    ``reset_months`` (the tenor by default) from its anchor. The rate set
-    there is charged from the instalment after it (``loan_schedule.interest_start``).
+    That is an indexed period's start, or a reset inside it
+    (``loan_schedule.reset_on``). The rate set there is charged from the
+    instalment whose interest period starts then, so ``last_start`` is the last
+    instalment's interest start: a reset after it sets a rate nobody pays.
     """
     ordered = sorted(terms, key=lambda period: period.start_date)
     for position, period in enumerate(ordered):
         if period.rate_type != "indexed":
             continue
-        end = ordered[position + 1].start_date if position + 1 < len(ordered) else None
-        every = period.reset_months or INDEX_TENOR_MONTHS.get(period.index_code or "")
+        following = ordered[position + 1] if position + 1 < len(ordered) else None
+        end = period_start(following.start_date, first_payment_date) if following else None
+        every = reset_every(period)
         if every is None:
             continue
-        anchor = reset_anchor(period, first_payment_date)
-        candidate = period_start(period.start_date, first_payment_date)
-        step = 0
+        start = period_start(period.start_date, first_payment_date)
+        candidate = start
+        k = 0
         while candidate < today:
-            step += 1
-            candidate = add_months(anchor, step * every)
-        if (end is None or candidate < end) and candidate <= last_due:
+            # A reset before the period's start sets nothing in it.
+            reset = reset_on(period, first_payment_date, k, every)
+            k += 1
+            if reset > start:
+                candidate = reset
+        if (end is None or candidate < end) and candidate <= last_start:
             return candidate
     return None

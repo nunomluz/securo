@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   loanPeriods: vi.fn(),
+  loanRateOverrides: vi.fn(),
   replaceLoanPeriods: vi.fn(),
 }))
 
@@ -23,6 +24,7 @@ vi.mock('@/lib/api', () => ({
     create: api.create,
     update: api.update,
     loanPeriods: api.loanPeriods,
+    loanRateOverrides: api.loanRateOverrides,
     replaceLoanPeriods: api.replaceLoanPeriods,
   },
   assets: { list: vi.fn().mockResolvedValue([]) },
@@ -134,6 +136,7 @@ describe('loan rate type in the account dialog', () => {
     api.create.mockResolvedValue({ ...loan, id: 'new-loan' })
     api.update.mockResolvedValue(loan)
     api.loanPeriods.mockResolvedValue([])
+    api.loanRateOverrides.mockResolvedValue([])
     api.replaceLoanPeriods.mockResolvedValue([])
   })
 
@@ -207,6 +210,20 @@ describe('loan rate type in the account dialog', () => {
   it('editing a loan with a renegotiated history leaves its periods alone', async () => {
     api.list.mockResolvedValue([loan])
     api.loanPeriods.mockResolvedValue([indexed(), indexed({ start_date: '2030-01-01', spread: 2 })])
+    const { user } = renderWithProviders(<AccountsPage />)
+    await openEdit(user)
+
+    expect(await screen.findByText(t('accounts.loanRateManaged'))).toBeInTheDocument()
+    await user.click(save())
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
+    expect(api.replaceLoanPeriods).not.toHaveBeenCalled()
+  })
+
+  it('editing a Euribor loan with a rate the lender set leaves its periods alone', async () => {
+    api.list.mockResolvedValue([loan])
+    api.loanPeriods.mockResolvedValue([indexed()])
+    api.loanRateOverrides.mockResolvedValue([{ effective_date: '2026-09-05', rate: 3.1 }])
     const { user } = renderWithProviders(<AccountsPage />)
     await openEdit(user)
 

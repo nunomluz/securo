@@ -1060,12 +1060,18 @@ export function AccountDialog({
     queryFn: () => accounts.loanPeriods(account!.id),
     enabled: open && editsLoan,
   })
-  // null: none saved; 'managed': a history only the loan page edits; undefined: not known yet.
+  const overridesQuery = useQuery({
+    queryKey: ['accounts', account?.id, 'loan-rate-overrides'],
+    queryFn: () => accounts.loanRateOverrides(account!.id),
+    enabled: open && editsLoan,
+  })
+  // null: none saved; 'managed': a history only the loan page edits (other
+  // periods, or a rate the lender set); undefined: not known yet.
   const savedShape: RateShape | 'managed' | null | undefined = !editsLoan
     ? null
-    : periodsQuery.isError
+    : periodsQuery.isError || overridesQuery.isError || (overridesQuery.data?.length ?? 0) > 0
       ? 'managed'
-      : periodsQuery.data
+      : periodsQuery.data && overridesQuery.data
         ? simpleRateShape(periodsQuery.data, account!)
         : undefined
   if (savedShape && savedShape !== 'managed' && seededFor !== account?.id) {

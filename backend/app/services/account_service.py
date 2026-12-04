@@ -697,6 +697,13 @@ async def update_account(
     new_type = update_data.get("type", account.type)
     if account.type == "loan" and new_type != "loan" and await _has_mortgage_allocations(session, account):
         raise ValueError("Remove this loan's mortgage payment breakdowns before changing its type")
+    if account.type == "loan":
+        await loan_terms_service.follow_account_change(
+            session,
+            account,
+            new_type,
+            update_data.get("loan_first_payment_date", account.loan_first_payment_date),
+        )
     # Switching a manual account to or from a loan flips what the balance means
     # (money held vs. money owed). That is safe for an account that only has
     # its opening balance; with real history it would silently reinterpret it.
@@ -1999,7 +2006,8 @@ async def get_loan_schedule(
         "loan_first_payment_date",
         "loan_amortization",
     )
-    if any(period.start_date == account["loan_first_payment_date"] for period in periods):
+    first_payment = account["loan_first_payment_date"]
+    if first_payment is not None and any(period.start_date <= first_payment for period in periods):
         # A period covers the contract from instalment 1: no origin rate is used.
         required = tuple(
             field for field in required if field not in ("loan_interest_rate", "loan_rate_period")
@@ -2072,7 +2080,10 @@ async def get_loan_schedule(
             current=current,
         )
         next_reset = loan_terms_service.next_reset_date(
-            periods, today, schedule[-1].due_date, first_payment
+            periods,
+            today,
+            loan_schedule.interest_start(first_payment, schedule[-1].number),
+            first_payment,
         )
 
     def installment(row: loan_schedule.Installment) -> dict:

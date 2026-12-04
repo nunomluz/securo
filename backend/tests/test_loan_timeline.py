@@ -12,9 +12,13 @@ from app.services.loan_schedule import (
     add_months,
     build_schedule,
     build_timeline,
+    interest_start,
+    latest_reset,
     monthly_rate,
+    reset_on,
     summarize,
 )
+from app.services.loan_terms_service import next_reset_date
 
 FIRST = date(2025, 1, 15)
 
@@ -526,3 +530,83 @@ def test_a_period_from_the_first_payment_covers_the_loan_from_its_start():
 
     assert [row.rate for row in rows[:6]] == [Decimal("4.000000")] * 6
     assert rows[6].rate == Decimal("3.000000")
+
+
+def test_an_anchor_after_the_loan_starts_sets_the_first_rate_at_the_start():
+    # The loan starts on Dec 15, a month before its first payment; the anchor
+    # puts the first reset on Jan 15. The rate until then is set at the start.
+    terms = _indexed(code="CUSTOM", spread="0", reset_months=6, anchor=FIRST)
+
+    def timeline(overrides: dict[date, Decimal]):
+        return build_timeline(
+            principal=Decimal("6000"),
+            rate_percent=None,
+            rate_period=None,
+            term_months=6,
+            first_payment_date=FIRST,
+            method="price",
+            periods=[terms],
+            overrides=overrides,
+        )
+
+    assert timeline({FIRST: Decimal("4")}).missing_rates == [date(2024, 12, 15)]
+    rows = timeline({date(2024, 12, 15): Decimal("3"), FIRST: Decimal("4")}).installments
+    assert [row.rate for row in rows] == [Decimal("3")] + [Decimal("4")] * 5
+    assert latest_reset(terms, FIRST, date(2024, 12, 20), 6) == date(2024, 12, 15)
+    assert latest_reset(terms, FIRST, date(2025, 7, 15), 6) == date(2025, 7, 15)
+
+
+def test_resets_from_the_first_payment_keep_a_month_end_day():
+    first = date(2025, 3, 31)
+    terms = _indexed(first)
+
+    assert [reset_on(terms, first, k, 6) for k in range(4)] == [
+        date(2025, 2, 28),
+        date(2025, 8, 31),
+        date(2026, 2, 28),
+        date(2026, 8, 31),
+    ]
+    # Instalment 7 (Sep 30) is the first whose interest period starts on Aug 31.
+    assert interest_start(first, 7) == date(2025, 8, 31)
+    assert latest_reset(terms, first, date(2025, 8, 30), 6) == date(2025, 2, 28)
+    assert latest_reset(terms, first, date(2025, 8, 31), 6) == date(2025, 8, 31)
+    assert next_reset_date([terms], date(2025, 8, 29), date(2054, 2, 28), first) == date(2025, 8, 31)
+
+
+def test_no_reset_is_reported_after_the_last_interest_period_starts():
+    # 360 months of 12M Euribor: the last reset (Dec 15, 2054) is the payoff date.
+    terms = _indexed(code="EURIBOR_12M")
+    last_start = interest_start(FIRST, 360)
+
+    assert last_start == date(2054, 11, 15)
+    assert next_reset_date([terms], date(2053, 12, 1), last_start, FIRST) == date(2053, 12, 15)
+    assert next_reset_date([terms], date(2053, 12, 16), last_start, FIRST) is None
+
+
+def test_a_period_ending_before_its_first_instalment_ends_the_schedule_there():
+    renegotiated = ContractTerms(
+        start_date=date(2025, 12, 15),
+        rate_type="fixed",
+        fixed_rate=Decimal("2"),
+        rate_period="yearly_nominal",
+        index_code=None,
+        spread=None,
+        reset_months=None,
+        lookback_months=1,
+        floor_at_zero=True,
+        reset_anchor_date=None,
+        term_end_date=date(2025, 12, 15),
+    )
+
+    timeline = build_timeline(
+        principal=Decimal("12000"),
+        rate_percent=Decimal("1"),
+        rate_period="monthly",
+        term_months=120,
+        first_payment_date=FIRST,
+        method="price",
+        periods=[renegotiated],
+    )
+
+    assert timeline.installments[-1].due_date <= date(2025, 12, 15)
+

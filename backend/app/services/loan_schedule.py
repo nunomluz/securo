@@ -179,17 +179,6 @@ class _Missing(NamedTuple):
     carry: bool
 
 
-def _latest_reset(anchor: date, every: int, due: date) -> date:
-    """The latest ``anchor + k * every`` months (k >= 0) on or before ``due``."""
-    if due < anchor:
-        return anchor
-    steps = ((due.year - anchor.year) * 12 + due.month - anchor.month) // every
-    reset = add_months(anchor, steps * every)
-    if reset > due:
-        reset = add_months(anchor, (steps - 1) * every)
-    return reset
-
-
 def interest_start(first_payment_date: date, number: int) -> date:
     """When instalment ``number``'s interest period starts.
 
@@ -217,9 +206,54 @@ def effective_start(terms: ContractTerms, first_payment_date: date) -> date:
     return period_start(terms.start_date, first_payment_date)
 
 
-def reset_anchor(terms: ContractTerms, first_payment_date: date) -> date:
-    """The date an indexed period's resets are counted from."""
-    return terms.reset_anchor_date or effective_start(terms, first_payment_date)
+def first_due(start_date: date, first_payment_date: date) -> date:
+    """The due date of the first instalment a period starting on ``start_date`` charges."""
+    begins = period_start(start_date, first_payment_date)
+    number = 1
+    while interest_start(first_payment_date, number) < begins:
+        number += 1
+    return add_months(first_payment_date, number - 1)
+
+
+def reset_every(terms: ContractTerms) -> Optional[int]:
+    """How many months apart an indexed period's resets are; None if not set."""
+    if terms.reset_months is not None:
+        return terms.reset_months
+    return INDEX_TENOR_MONTHS.get(terms.index_code or "")
+
+
+def reset_on(terms: ContractTerms, first_payment_date: date, k: int, every: int) -> date:
+    """An indexed period's reset number ``k`` (from 0).
+
+    Counted from its ``reset_anchor_date`` when it has one, else from its start.
+    A period from the first payment counts from the first payment date, a month
+    back, so the resets keep the due dates' day: Mar 31 then Aug 31, not Aug 28.
+    """
+    if terms.reset_anchor_date is not None:
+        return add_months(terms.reset_anchor_date, k * every)
+    if terms.start_date <= first_payment_date:
+        return add_months(first_payment_date, k * every - 1)
+    return add_months(terms.start_date, k * every)
+
+
+def latest_reset(terms: ContractTerms, first_payment_date: date, day: date, every: int) -> date:
+    """The reset that set the rate in force on ``day``.
+
+    The latest reset on or before ``day``. Before the first one (an anchor later
+    than the period's start), the period's own start: its first rate is set then.
+    """
+    first = reset_on(terms, first_payment_date, 0, every)
+    if day < first:
+        return effective_start(terms, first_payment_date)
+    k = ((day.year - first.year) * 12 + day.month - first.month) // every
+    while reset_on(terms, first_payment_date, k, every) > day:
+        k -= 1
+    return reset_on(terms, first_payment_date, k, every)
+
+
+def first_reset(terms: ContractTerms, first_payment_date: date, every: int) -> date:
+    """The earliest date an indexed period reads an index value for."""
+    return min(reset_on(terms, first_payment_date, 0, every), effective_start(terms, first_payment_date))
 
 
 def terms_in_force(
@@ -249,13 +283,11 @@ def _resolve_rate(
     code = terms.index_code
     if code is None:
         raise ValueError(f"indexed period from {terms.start_date} has no index")
-    every = terms.reset_months
+    every = reset_every(terms)
     if every is None:
-        if code not in INDEX_TENOR_MONTHS:
-            raise ValueError(f"{code} period from {terms.start_date} needs reset_months")
-        every = INDEX_TENOR_MONTHS[code]
+        raise ValueError(f"{code} period from {terms.start_date} needs reset_months")
     start = effective_start(terms, first_payment_date)
-    reset = _latest_reset(reset_anchor(terms, first_payment_date), every, day)
+    reset = latest_reset(terms, first_payment_date, day, every)
 
     # An override applies from its date until the next reset or override.
     in_period = [when for when in overrides if start <= when <= day]
@@ -407,6 +439,9 @@ def build_timeline(
             maturity = period.term_end_date or maturity
             method_now = period.amortization or method_now
         period_now = period
+        if due > maturity:
+            # A period ending before this instalment (the service refuses one).
+            break
 
         if period is None:
             if rate_percent is None or rate_period is None:

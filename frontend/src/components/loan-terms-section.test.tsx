@@ -69,6 +69,15 @@ describe('LoanTermsSection', () => {
     ).toBeInTheDocument()
   })
 
+  it('a Euribor period without reset months shows its tenor', async () => {
+    loanPeriods.mockResolvedValue([{ ...indexed, index_code: 'EURIBOR_6M', reset_months: null }])
+    renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)
+
+    expect(
+      await screen.findByText(t('loans.periodIndexedSummary', { index: 'Euribor 6M', spread: '+1.25', months: 6 })),
+    ).toBeInTheDocument()
+  })
+
   it('adding a Euribor period sends index, spread and reset months', async () => {
     loanPeriods.mockResolvedValue([fixed])
     renderWithProviders(<LoanTermsSection accountId="loan" currency="EUR" />)

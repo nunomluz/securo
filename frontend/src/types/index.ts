@@ -2935,7 +2935,12 @@ export interface LoanSchedule {
 export type LoanRateType = 'fixed' | 'indexed'
 export type LoanIndexCode = 'EURIBOR_1M' | 'EURIBOR_3M' | 'EURIBOR_6M' | 'EURIBOR_12M' | 'CUSTOM'
 
-/** Terms that apply to the instalments due on or after `start_date`. */
+/**
+ * Terms for the interest periods that start on or after `start_date`. An
+ * instalment pays interest for the month before its due date, so a period
+ * starting on a due date applies from the next instalment; one starting on the
+ * first payment date covers the loan from its start, a month earlier.
+ */
 export interface LoanContractPeriod {
   start_date: string
   rate_type: LoanRateType
