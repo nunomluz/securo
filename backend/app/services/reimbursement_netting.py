@@ -26,8 +26,9 @@ from decimal import Decimal
 from typing import Any, Iterable, Optional
 
 from sqlalchemy import exists, or_, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from app.core.app_clock import app_today
 from app.models.reimbursement_allocation import ReimbursementAllocation
@@ -222,7 +223,12 @@ async def reimbursement_offset_parts(
         linked = select(column).where(*live).correlate(None)
         result = await session.execute(
             select(Transaction, label)
-            .options(selectinload(Transaction.category))
+            .options(
+                selectinload(Transaction.category),
+                # `user_pnl_parts` reads it: an early repayment's principal
+                # is not an expense (ADR 0068).
+                undefer(Transaction.early_repayment_principal),
+            )
             .where(Transaction.id.in_(linked), *filters)
         )
         return {tx.id: (tx, row_label) for tx, row_label in result.all()}
@@ -256,7 +262,12 @@ async def reimbursement_offset_parts(
     if missing:
         rows = await session.execute(
             select(Transaction)
-            .options(selectinload(Transaction.category))
+            .options(
+                selectinload(Transaction.category),
+                # `user_pnl_parts` reads it: an early repayment's principal
+                # is not an expense (ADR 0068).
+                undefer(Transaction.early_repayment_principal),
+            )
             .where(Transaction.id.in_(missing))
         )
         loaded.update({tx.id: tx for tx in rows.scalars().all()})
@@ -363,13 +374,30 @@ async def reimbursement_share_fractions(
     if others:
         loaded = await session.execute(
             select(Transaction)
-            .options(selectinload(Transaction.category))
+            .options(
+                selectinload(Transaction.category),
+                # `user_pnl_parts` reads it: an early repayment's principal
+                # is not an expense (ADR 0068).
+                undefer(Transaction.early_repayment_principal),
+            )
             .where(Transaction.id.in_(others))
         )
         every.update({tx.id: tx for tx in loaded.scalars().all()})
     if in_primary:
         from app.services._query_filters import user_pnl_parts
 
+        # A caller's own rows may not have loaded it; `user_pnl_parts` needs it.
+        unloaded = [
+            tx_id
+            for tx_id, tx in rows.items()
+            if "early_repayment_principal" in sa_inspect(tx).unloaded
+        ]
+        if unloaded:
+            await session.execute(
+                select(Transaction)
+                .options(undefer(Transaction.early_repayment_principal))
+                .where(Transaction.id.in_(unloaded))
+            )
         counted = {
             tx_id: sum((ratio for _, _, ratio in user_pnl_parts(tx)), _ZERO)
             for tx_id, tx in every.items()

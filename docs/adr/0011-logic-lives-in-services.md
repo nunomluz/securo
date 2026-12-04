@@ -12,6 +12,7 @@ The same rule (what counts as income, when a bill is due, how a transfer is matc
 - `backend/app/api/*.py` routers parse the request, resolve the workspace and permissions (ADR 0002, 0003), call a service, and shape the response with a schema from `backend/app/schemas/`.
 - Business rules live in `backend/app/services/`. Tasks, the MCP server and plugins call the same services.
 - Shared definitions have one home. What counts toward income and expenses (confirmed, not a transfer, not future, which date it reports on, category lines) is in `backend/app/services/_query_filters.py`, and reports, the dashboard and budgets import it from there.
+- Extended by [0068](0068-early-repayment-principal-is-not-an-expense.md): an early repayment's principal is left out of income and expense there (`pnl_share`), so every screen leaves it out together.
 
 ## Consequences
 

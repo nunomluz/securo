@@ -37,9 +37,11 @@ from app.services.credit_card_service import apply_effective_date
 from app.services.category_service import get_assignable_category_ids
 from app.services.rule_engine import apply_rule_actions, evaluate_conditions, merge_notes
 from app.services.rule_service import (
+    LoanSplitCandidates,
     apply_rules_to_transaction,
     load_workspace_rules,
-    preview_rules_for_transaction,
+    preview_rules_and_loan,
+    split_loan_payments_in_date_order,
 )
 from app.services.fx_rate_service import stamp_account_amount, stamp_primary_amount
 from app.services.payee_service import get_or_create_payee
@@ -1368,6 +1370,9 @@ async def import_transactions(
 
     imported = 0
     landed: list[Transaction] = []
+    # Mortgage payments the rules asked to split, split oldest first once
+    # every row is in: a file may list its newest payment first (ADR 0069).
+    loan_splits: LoanSplitCandidates = []
     skipped = 0
     matched_existing_ids: set[uuid.UUID] = set()
     effective_format = (detected_format or source or "").lower()
@@ -1495,7 +1500,7 @@ async def import_transactions(
             notes=getattr(txn_data, "notes", None),
         )
         apply_effective_date(incoming, account)
-        preview = await preview_rules_for_transaction(
+        preview, rule_loan_id = await preview_rules_and_loan(
             session,
             user_id,
             incoming,
@@ -1599,6 +1604,10 @@ async def import_transactions(
             placeholder.notes = merge_notes(placeholder.notes, preview.notes)
             if preview.is_ignored:
                 placeholder.is_ignored = True
+            if rule_loan_id is not None:
+                # The placeholder now stands for the posted charge; a split
+                # across categories it already has wins (ADR 0069).
+                loan_splits.append((placeholder, rule_loan_id))
             imported += 1
             continue
 
@@ -1642,6 +1651,9 @@ async def import_transactions(
             # never categorize a split row.
             skip_category_rules=txn_data.force_uncategorized or split_payload is not None,
             workspace_rules=workspace_rules,
+            # Split after the loop, once the row has its parts: a split across
+            # categories (the file's or a split bill's) wins (ADR 0069).
+            split_later=loan_splits,
         )
         if split_payload is not None:
             try:
@@ -1684,6 +1696,10 @@ async def import_transactions(
         await detect_transfer_pairs(
             session, workspace_id, candidate_ids=[tx.id for tx in landed]
         )
+
+    # Once every row has its parts and the transfers are paired: a split
+    # across categories wins, and a transfer leg is not a loan payment.
+    await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
     # Anything that has to land with the rows (a document read marked as
     # imported) is written into this same commit.

@@ -450,7 +450,7 @@ export function RuleDialog({
   categories: Category[]
   categoryGroups: CategoryGroup[]
   currentCategories?: Category[]
-  accounts: { id: string; name: string; display_name?: string | null }[]
+  accounts: { id: string; name: string; display_name?: string | null; type?: string; secured_asset_id?: string | null; connection_id?: string | null }[]
   payees: Payee[]
   onSave: (data: Partial<Rule>) => void
   loading: boolean
@@ -458,6 +458,11 @@ export function RuleDialog({
 }) {
   const { t } = useTranslation()
   const sortedAccounts = useMemo(() => sortAccountsByDisplayName(accounts), [accounts])
+  // The backend only splits into a loan linked to a property that no bank connection manages.
+  const splitLoans = useMemo(
+    () => sortedAccounts.filter(acc => acc.type === 'loan' && acc.secured_asset_id && !acc.connection_id),
+    [sortedAccounts],
+  )
 
   const defaultConditions: RuleConditionNode[] = initialData?.conditions ?? rule?.conditions ?? [newCondition()]
   const defaultActions: RuleAction[] = initialData?.actions ?? rule?.actions as RuleAction[] ?? [{ op: 'set_category', value: '' }]
@@ -798,6 +803,7 @@ export function RuleDialog({
                         <option value="set_category">{t('rules.setCategory')}</option>
                         <option value="set_description">{t('rules.setDescription')}</option>
                         <option value="set_payee">{t('rules.setPayee')}</option>
+                        <option value="split_loan_payment">{t('rules.splitLoanPayment')}</option>
                         <option value="append_notes">{t('rules.appendNotes')}</option>
                         <option value="ignore">{t('rules.ignoreAction')}</option>
                       </select>
@@ -830,6 +836,19 @@ export function RuleDialog({
                           <option value="">{t('rules.selectPayee')}</option>
                           {payees.map(p => (
                             <option key={p.id} value={p.id}>{p.name}</option>
+                          ))}
+                        </select>
+                      ) : action.op === 'split_loan_payment' ? (
+                        <select
+                          aria-label={t('rules.selectMortgage')}
+                          className={`${SELECT_CLASS} w-full min-w-0 sm:w-0 sm:flex-1`}
+                          value={action.value}
+                          onChange={(e) => updateAction(i, 'value', e.target.value)}
+                          required
+                        >
+                          <option value="">{t('rules.selectMortgage')}</option>
+                          {splitLoans.map(loan => (
+                            <option key={loan.id} value={loan.id}>{getAccountName(loan)}</option>
                           ))}
                         </select>
                       ) : (

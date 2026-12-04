@@ -22,6 +22,7 @@ from app.core.shared_scope import (
 )
 from app.models.account import Account
 from app.models.category import Category
+from app.models.mortgage_payment_allocation import early_repayment_principal_of
 from app.models.transaction import Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
 from app.services.category_defaults import (
@@ -242,6 +243,55 @@ def is_not_ignored(category_id=None):
 
 
 # ---------------------------------------------------------------------------
+# Early repayments
+#
+# A bank payment marked as an early repayment of a loan carries principal
+# (the debt it cut), a fee and maybe interest. The principal moved to the loan,
+# so it is not an expense: only the rest of the debit counts toward income and
+# expense. A regular instalment's breakdown keeps counting in full.
+#
+# Group-split shares are shares of the whole debit, so a P/L sum of them is
+# scaled the same way (`pnl_share(TransactionSplit.share_amount)`): each
+# member keeps their part of what counts.
+# ---------------------------------------------------------------------------
+
+
+def early_repayment_principal():
+    """SQL scalar: the early-repayment principal of the row, 0 when none."""
+    return early_repayment_principal_of(Transaction.id)
+
+
+def pnl_share(expr):
+    """`expr` (an amount of the row) scaled to the part that counts as P/L.
+
+    The same expression, untouched, for a row without an early repayment;
+    otherwise scaled by the share of the row the principal leaves over.
+    Multiplying before dividing keeps an exact share exact, and the `* 1.0`
+    keeps SQLite from dividing two integers, as in `line_amount_primary`.
+    """
+    early = early_repayment_principal()
+    total = func.abs(Transaction.amount)
+    # A synced amount can later fall below the stored principal: the kept
+    # part never goes negative.
+    kept = case((total > early, total - early), else_=0)
+    return case(
+        (early == 0, expr),
+        else_=(expr * kept * literal_column("1.0")) / func.nullif(total, 0),
+    )
+
+
+def pnl_fraction(tx: Transaction) -> Decimal:
+    """Python twin of `pnl_share` for a loaded row: the part that counts."""
+    early = tx.early_repayment_principal
+    if not early or early <= 0:
+        return Decimal("1")
+    total = abs(Decimal(str(tx.amount)))
+    if not total:
+        return Decimal("1")
+    return max(total - Decimal(str(early)), Decimal("0")) / total
+
+
+# ---------------------------------------------------------------------------
 # Category parts
 #
 # A transaction split across categories keeps one row and its full amount;
@@ -272,16 +322,27 @@ def line_category_id():
     return func.coalesce(CATEGORY_LINE.category_id, Transaction.category_id)
 
 
-def line_amount():
+# The part amounts below are income and expense amounts: a plain row counts
+# its `pnl_share` (all of it unless it is an early repayment, whose principal
+# is not an expense). A row with a mortgage breakdown can never be split
+# across categories, so only the plain-row branch needs it. A listing of the
+# ledger itself, where a row is the money that moved, passes `pnl=False`.
+
+
+def _whole_or_pnl(expr, pnl: bool):
+    return pnl_share(expr) if pnl else expr
+
+
+def line_amount(pnl: bool = True):
     """The joined part's amount, with the sign of its transaction."""
     return case(
-        (CATEGORY_LINE.id.is_(None), Transaction.amount),
+        (CATEGORY_LINE.id.is_(None), _whole_or_pnl(Transaction.amount, pnl)),
         (Transaction.amount < 0, -CATEGORY_LINE.amount),
         else_=CATEGORY_LINE.amount,
     )
 
 
-def line_amount_primary(viewer: Optional["ViewerCurrency"] = None):
+def line_amount_primary(viewer: Optional["ViewerCurrency"] = None, pnl: bool = True):
     """The joined part's `amount_primary` (NULL when the row has none).
 
     Multiplying before dividing keeps the result exact whenever the part's
@@ -292,32 +353,32 @@ def line_amount_primary(viewer: Optional["ViewerCurrency"] = None):
     """
     primary = viewer.amount() if viewer is not None else Transaction.amount_primary
     return case(
-        (CATEGORY_LINE.id.is_(None), primary),
+        (CATEGORY_LINE.id.is_(None), _whole_or_pnl(primary, pnl)),
         else_=(primary * CATEGORY_LINE.amount * literal_column("1.0"))
         / func.nullif(func.abs(Transaction.amount), 0),
     )
 
 
-def line_primary_or_amount(viewer: Optional["ViewerCurrency"] = None):
+def line_primary_or_amount(viewer: Optional["ViewerCurrency"] = None, pnl: bool = True):
     """The joined part in primary currency, falling back to its own amount."""
-    return func.coalesce(line_amount_primary(viewer), line_amount())
+    return func.coalesce(line_amount_primary(viewer, pnl), line_amount(pnl))
 
 
-def line_amount_account():
+def line_amount_account(pnl: bool = True):
     """The joined part's share of `amount_account` (NULL when the row has none).
 
     Same arithmetic as `line_amount_primary`, for the account's currency.
     """
     return case(
-        (CATEGORY_LINE.id.is_(None), Transaction.amount_account),
+        (CATEGORY_LINE.id.is_(None), _whole_or_pnl(Transaction.amount_account, pnl)),
         else_=(Transaction.amount_account * CATEGORY_LINE.amount * literal_column("1.0"))
         / func.nullif(func.abs(Transaction.amount), 0),
     )
 
 
-def line_account_or_amount():
+def line_account_or_amount(pnl: bool = True):
     """The joined part in its account's currency, falling back to its own amount."""
-    return func.coalesce(line_amount_account(), line_amount())
+    return func.coalesce(line_amount_account(pnl), line_amount(pnl))
 
 
 def any_line_in(category_ids):
@@ -468,7 +529,10 @@ def user_pnl_parts(tx: Transaction) -> list[tuple[Optional[uuid.UUID], Optional[
     `(category_id, category, ratio)`, where `ratio` is the part's share of
     the transaction: one entry with ratio 1 for a plain row, one per counted
     line for a split row, nothing when the row does not count. The row must
-    have `category` loaded (lines load their category themselves).
+    have `category` loaded (lines load their category themselves) and
+    `early_repayment_principal` (`undefer(Transaction.early_repayment_principal)`):
+    a plain row's ratio is the `pnl_share` of it, below 1 for an early
+    repayment, whose principal is not an expense.
     """
     if (
         tx.transfer_pair_id
@@ -479,7 +543,8 @@ def user_pnl_parts(tx: Transaction) -> list[tuple[Optional[uuid.UUID], Optional[
         return []
 
     if not tx.has_category_lines or not tx.category_lines:
-        return [(tx.category_id, tx.category, Decimal("1"))] if category_counts_as_pnl(tx.category) else []
+        # A row with a mortgage breakdown is never split, so only here.
+        return [(tx.category_id, tx.category, pnl_fraction(tx))] if category_counts_as_pnl(tx.category) else []
     total = abs(Decimal(str(tx.amount)))
     if not total:
         return []
@@ -694,7 +759,8 @@ async def member_split_rows(
             Transaction.amount,
             func.coalesce(stamp, Transaction.amount).label("amount_primary"),
             Transaction.date,
-            (func.abs(Transaction.amount) - shares.c.share).label("others"),
+            # Of an early repayment, only the P/L part was added (ADR 0068).
+            pnl_share(func.abs(Transaction.amount) - shares.c.share).label("others"),
         )
         .join(shares, shares.c.transaction_id == Transaction.id)
         .where(
@@ -752,7 +818,7 @@ async def _owner_split_rows(
     )
     filters = (Transaction.user_id == user_id, *row_filters)
     result = await session.execute(
-        select(*columns, func.sum(TransactionSplit.share_amount))
+        select(*columns, func.sum(pnl_share(TransactionSplit.share_amount)))
         .join(Transaction, TransactionSplit.transaction_id == Transaction.id)
         .where(*filters, TransactionSplit.group_member_id.notin_(_viewer_member_ids(user_id)))
         .group_by(*columns)
@@ -1058,6 +1124,7 @@ async def viewer_shares_in_primary(
             *keys,
             Transaction.type,
             TransactionSplit.share_amount,
+            early_repayment_principal(),
             viewer.amount(),
             Transaction.amount,
         )
@@ -1066,25 +1133,32 @@ async def viewer_shares_in_primary(
         .where(*where, Transaction.amount_primary.isnot(None))
     )
     for row in stamped.all():
-        txn_type, share, stamp, amount = row[-4:]
+        txn_type, share, early, stamp, amount = row[-5:]
         full = abs(Decimal(str(amount or 0)))
         if not full:
             continue
         _add(
             tuple(row[: len(keys)]),
             txn_type,
-            Decimal(str(share or 0)) * abs(Decimal(str(stamp or 0))) / full,
+            _pnl_part(share, early, full) * abs(Decimal(str(stamp or 0))) / full,
         )
 
     unstamped = await session.execute(
-        select(*keys, Transaction.type, TransactionSplit.share_amount, Transaction.currency)
+        select(
+            *keys,
+            Transaction.type,
+            TransactionSplit.share_amount,
+            early_repayment_principal(),
+            Transaction.amount,
+            Transaction.currency,
+        )
         .select_from(TransactionSplit)
         .join(Transaction, TransactionSplit.transaction_id == Transaction.id)
         .where(*where, Transaction.amount_primary.is_(None))
     )
     rates: dict[str, Decimal] = {}
     for row in unstamped.all():
-        txn_type, share, currency = row[-3:]
+        txn_type, share, early, amount, currency = row[-5:]
         if currency not in rates:
             _, rates[currency] = await _convert(
                 session, Decimal("1"), currency, primary_currency
@@ -1094,9 +1168,21 @@ async def viewer_shares_in_primary(
         _add(
             tuple(row[: len(keys)]),
             txn_type,
-            Decimal(str(share or 0)) * rates[currency],
+            _pnl_part(share, early, abs(Decimal(str(amount or 0)))) * rates[currency],
         )
     return out
+
+
+def _pnl_part(share, early, full: Decimal) -> Decimal:
+    """A group share scaled to the part of its row that is P/L: an early
+    repayment's principal moved to the loan (ADR 0068), the same scaling as
+    `pnl_share`, on Decimals."""
+    share = Decimal(str(share or 0))
+    early = Decimal(str(early or 0))
+    if early <= 0 or not full:
+        return share
+    # A synced amount can later fall below the stored principal: never negative.
+    return share * max(full - early, Decimal("0")) / full
 
 
 def _viewer_shared_filters(
@@ -1172,13 +1258,13 @@ async def viewer_shared_pnl(
         select(
             func.sum(
                 case(
-                    (Transaction.type == "credit", TransactionSplit.share_amount),
+                    (Transaction.type == "credit", pnl_share(TransactionSplit.share_amount)),
                     else_=0,
                 )
             ),
             func.sum(
                 case(
-                    (Transaction.type == "debit", TransactionSplit.share_amount),
+                    (Transaction.type == "debit", pnl_share(TransactionSplit.share_amount)),
                     else_=0,
                 )
             ),
@@ -1229,7 +1315,7 @@ async def viewer_shared_spending_by_category(
         }
 
     result = await session.execute(
-        select(Transaction.category_id, func.sum(TransactionSplit.share_amount))
+        select(Transaction.category_id, func.sum(pnl_share(TransactionSplit.share_amount)))
         .select_from(TransactionSplit)
         .join(Transaction, TransactionSplit.transaction_id == Transaction.id)
         .where(*where)

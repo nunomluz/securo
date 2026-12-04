@@ -7,7 +7,7 @@ compares the two (ahead or behind, projected payoff from the real balance).
 
 import calendar
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from types import MappingProxyType
@@ -176,6 +176,10 @@ class Timeline:
     # Resets with no index value, no override and nothing earlier to carry.
     # When any is listed the schedule is not computed (installments is empty).
     missing_rates: list[date]
+    # The early repayments that lowered the balance, each by what it took off
+    # (never more than was owed). One that cleared the debt ends the schedule,
+    # before instalment 1 leaving no instalments at all.
+    early_repayments: list[EarlyRepayment] = field(default_factory=list)
 
 
 class _Rate(NamedTuple):
@@ -421,6 +425,7 @@ def build_timeline(
     method_now = method
     balance = Decimal(principal)
     rows: list[Installment] = []
+    applied: list[EarlyRepayment] = []
     missing: set[date] = set()
     missed_periods: set[ContractTerms] = set()
     period_now: Optional[ContractTerms] = None
@@ -432,14 +437,18 @@ def build_timeline(
     due = first_payment_date
 
     while due <= maturity and balance > 0:
-        # Early repayments since the previous instalment lower the balance first.
+        # Early repayments made in this instalment's interest period, from the
+        # previous due date up to the day before this one, lower the balance
+        # first. One made on a due date is in the next instalment's period.
         balance_before = balance
         lower_payment = False
         shorten = False
         if not missing:
             for repayment in repayments:
-                if prev_due < repayment.date <= due:
-                    balance -= min(repayment.principal, balance)
+                if prev_due <= repayment.date < due and balance > 0:
+                    taken = min(repayment.principal, balance)
+                    balance -= taken
+                    applied.append(EarlyRepayment(repayment.date, taken, repayment.effect))
                     if repayment.effect == "reduce_term":
                         shorten = True
                     else:
@@ -481,15 +490,21 @@ def build_timeline(
 
         rate = monthly_rate(resolved.quoted, resolved.rate_period)
         key = (period, resolved.quoted)
+        recompute = key != prev_key or lower_payment
         if shorten:
             # Keep the payment (or principal part) in force and end sooner.
             months_left = _instalments_until(first_payment_date, number, maturity)
-            if prev_key is None:
+            if key != prev_key:
+                # The loan starts, or the period, rate or method changes, on
+                # this instalment: what is kept is what that change sets, from
+                # the balance before the repayment.
                 payment = _level_payment(balance_before, rate, months_left)
                 principal_part = _cents(balance_before / months_left)
+                prev_key = key
+                recompute = lower_payment
             needed = _months_to_repay(balance, rate, method_now, payment, principal_part, months_left)
             maturity = add_months(first_payment_date, number + needed - 2)
-        if key != prev_key or lower_payment:
+        if recompute:
             months_left = _instalments_until(first_payment_date, number, maturity)
             if method_now == "price":
                 payment = _level_payment(balance, rate, months_left)
@@ -526,7 +541,7 @@ def build_timeline(
 
     if missing:
         return Timeline([], sorted(missing))
-    return Timeline(rows, [])
+    return Timeline(rows, [], applied)
 
 
 @dataclass(frozen=True)
@@ -580,25 +595,50 @@ def summarize(
     method: str,
     rate: Decimal,
     current: Optional[Installment] = None,
+    early_repayments: Sequence[EarlyRepayment] = (),
 ) -> LoanSummary:
     """Compare the schedule with the real balance.
 
     The projected payoff keeps paying ``current``'s payment (price) or
     principal part (sac) at ``rate``; ``current`` defaults to the first
     instalment, which is the contract's for a loan with a single fixed rate.
+
+    ``early_repayments`` are those the timeline applied (``Timeline``'s): the
+    contract expects their principal gone from their date, they count in
+    what is paid in total, and one that clears the debt is the payoff. The
+    schedule may then be empty (repaid before instalment 1).
     """
+    repaid = sorted(early_repayments, key=lambda repayment: repayment.date)
+    if not schedule and not repaid:
+        raise ValueError("an empty schedule")
     due = [row for row in schedule if row.due_date < today]
     upcoming = [row for row in schedule if row.due_date >= today]
-    original = schedule[0].balance + schedule[0].principal
-    scheduled_balance = due[-1].balance if due else original
+    if due:
+        scheduled_balance = due[-1].balance
+        since = due[-1].due_date
+    else:
+        # The loan's principal: instalment 1's opening balance plus what the
+        # repayments applied at instalment 1 took off it.
+        first_due = schedule[0].due_date if schedule else date.max
+        scheduled_balance = sum(
+            (r.principal for r in repaid if r.date < first_due),
+            schedule[0].balance + schedule[0].principal if schedule else Decimal("0"),
+        )
+        since = date.min
+    # Repaid on or since the last instalment due: applied at the next one,
+    # but already off the debt.
+    scheduled_balance -= sum(
+        (r.principal for r in repaid if since <= r.date <= today), Decimal("0")
+    )
     paid_off = actual_balance <= 0
 
     projected = None
-    if not paid_off:
+    if not paid_off and schedule:
         start = upcoming[0].due_date if upcoming else add_months(schedule[-1].due_date, 1)
         basis = current if current is not None else schedule[0]
         projected = _projected_payoff(basis, actual_balance, start, method, rate)
 
+    ends = ([schedule[-1].due_date] if schedule else []) + [r.date for r in repaid]
     return LoanSummary(
         payments_due=len(due),
         remaining_payments=len(upcoming),
@@ -606,8 +646,10 @@ def summarize(
         scheduled_balance=scheduled_balance,
         ahead_by=scheduled_balance - actual_balance,
         total_interest=sum((row.interest for row in schedule), Decimal("0")),
-        total_paid=sum((row.payment for row in schedule), Decimal("0")),
-        payoff_date=schedule[-1].due_date,
+        total_paid=sum((row.payment for row in schedule), Decimal("0"))
+        + sum((r.principal for r in repaid), Decimal("0")),
+        # A repayment that clears the debt comes after the last instalment.
+        payoff_date=max(ends),
         projected_payoff_date=projected,
         paid_off=paid_off,
     )

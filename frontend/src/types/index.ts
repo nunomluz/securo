@@ -2877,6 +2877,17 @@ export type LoanKind = 'mortgage' | 'auto' | 'personal' | 'student' | 'other'
 export type LoanRatePeriod = 'monthly' | 'yearly_effective' | 'yearly_nominal'
 export type LoanAmortization = 'price' | 'sac'
 
+/** What the backend suggests for a mortgage payment's split, from the loan's real balance. Decimals arrive as strings. */
+export interface SuggestedPaymentSplit {
+  principal: string
+  interest: string
+  rate: string
+  rate_period: LoanRatePeriod
+  balance: string
+  due_date: string
+  rate_confirmed: boolean
+}
+
 export interface LoanInstallment {
   number: number
   due_date: string
@@ -2934,6 +2945,14 @@ export interface LoanSchedule {
   missing_rates?: string[]
   /** ISO dates of resets whose rate should be confirmed with the lender; an override on that date replaces the estimate. */
   rates_to_confirm?: string[]
+  /** Early repayments on posted payments, by the principal each took off the debt. */
+  early_repayments?: LoanEarlyRepayment[]
+}
+
+export interface LoanEarlyRepayment {
+  date: string
+  principal: number
+  effect: 'reduce_payment' | 'reduce_term'
 }
 
 export type LoanRateType = 'fixed' | 'indexed'

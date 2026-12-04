@@ -35,6 +35,7 @@ import type {
   LoanBalanceAdjustment,
   LoanBalanceUpdate,
   LoanSchedule,
+  SuggestedPaymentSplit,
   LoanContractPeriod,
   LoanRateOverride,
   ReferenceRate,
@@ -701,6 +702,10 @@ export const accounts = {
     const { data } = await api.get(`/accounts/${id}/loan-schedule`)
     return data
   },
+  suggestedPaymentSplit: async (id: string, date: string, amount: number): Promise<SuggestedPaymentSplit | null> => {
+    const { data } = await api.get(`/accounts/${id}/suggested-payment-split`, { params: { date, amount: amount.toFixed(2) } })
+    return data
+  },
   loanPeriods: async (id: string): Promise<LoanContractPeriod[]> => {
     const { data } = await api.get(`/accounts/${id}/loan-periods`)
     return data
@@ -756,6 +761,9 @@ export interface MortgagePaymentAllocation {
   interest_percentage: number
   historical: boolean
   bank_managed: boolean
+  kind?: 'regular' | 'early_repayment'
+  fee_amount?: number
+  early_effect?: 'reduce_payment' | 'reduce_term' | null
 }
 
 export const mortgagePayments = {
@@ -767,8 +775,11 @@ export const mortgagePayments = {
     allocations: MortgagePaymentAllocation[]
     principal_total: number
     interest_total: number
+    /** An early repayment's fees; absent from an older server. */
+    fee_total?: number
     principal_percentage: number
     interest_percentage: number
+    fee_percentage?: number
   }> => {
     const { data } = await api.get(`/mortgage-payments/${paymentId}`)
     return data
@@ -779,6 +790,9 @@ export const mortgagePayments = {
       loan_account_id: string
       principal_amount: number
       interest_amount: number
+      kind?: 'regular' | 'early_repayment'
+      fee_amount?: number
+      early_effect?: 'reduce_payment' | 'reduce_term'
     }[],
   ) => {
     const { data } = await api.put(`/mortgage-payments/${paymentId}`, { allocations })

@@ -91,9 +91,11 @@ from app.services.rule_service import (
     apply_rules_to_settled_transaction,
     apply_rules_to_transaction,
     description_is_manual,
-    preview_rules_for_transaction,
+    LoanSplitCandidates,
+    preview_rules_and_loan,
     read_description_is_manual,
     rule_payee_ids,
+    split_loan_payments_in_date_order,
 )
 from app.services.card_mirror_service import ignore_mirrored_card_charges
 from app.services.transfer_detection_service import detect_transfer_pairs
@@ -2524,6 +2526,9 @@ async def _run_first_import(
     """
     new_tx_ids: list[uuid.UUID] = []
     known_linked_card_numbers: dict[uuid.UUID, set[str]] = {}
+    # Mortgage payments the rules asked to split, split oldest first once
+    # the history is in: a provider may list it newest first (ADR 0069).
+    loan_splits: LoanSplitCandidates = []
     for account, acc_data in accounts:
         bills_by_external_id = await _sync_credit_card_bills(
             session, user_id, account, provider, credentials
@@ -2581,7 +2586,7 @@ async def _run_first_import(
                     )
                     await apply_rules_to_settled_transaction(
                         session, user_id, synced_dup, manual_description=manual_description,
-                        synced_payee_id=linked_payee_id,
+                        synced_payee_id=linked_payee_id, split_later=loan_splits,
                     )
                     if (
                         txn_data.bill_external_id
@@ -2672,6 +2677,7 @@ async def _run_first_import(
             await apply_rules_to_transaction(
                 session, user_id, transaction,
                 skip_category_rules=split_source is not None,
+                split_later=loan_splits,
             )
             if recurring_link_for_split is not None:
                 # A split bill hands its parts to the charge it claims.
@@ -2711,6 +2717,11 @@ async def _run_first_import(
 
     # Detect transfer pairs among newly synced transactions
     await detect_transfer_pairs(session, workspace_id, candidate_ids=new_tx_ids)
+
+    # Once every row has its parts and mirrors and transfers are settled: a
+    # split across categories wins, and neither an ignored card mirror nor a
+    # transfer leg is a loan payment.
+    await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
     # And settle what this money was promised against, once the rows exist.
     if new_tx_ids:
@@ -3974,6 +3985,7 @@ async def _promote_settled_pending(
     unseen_pending: dict[str, date],
     bills_by_external_id: dict[str, CreditCardBill],
     known_linked_card_numbers: dict[uuid.UUID, set[str]],
+    loan_splits: LoanSplitCandidates,
 ) -> Optional[str]:
     """Mark the pending row a posted `txn_data` settles as posted.
 
@@ -4014,7 +4026,7 @@ async def _promote_settled_pending(
     )
     await apply_rules_to_settled_transaction(
         session, account.user_id, transaction, manual_description=manual_description,
-        synced_payee_id=linked_payee_id,
+        synced_payee_id=linked_payee_id, split_later=loan_splits,
     )
     _relink_bill(transaction, txn_data, account, bills_by_external_id)
     await _remember_linked_card(
@@ -5107,6 +5119,9 @@ async def _sync_connection(
         user = await session.get(User, user_id)
         user_currency = user.primary_currency if user else get_settings().default_currency
         new_tx_ids: list[uuid.UUID] = []
+        # Mortgage payments the rules asked to split, split oldest first once
+        # every row is in: a provider may list them newest first (ADR 0069).
+        loan_splits: LoanSplitCandidates = []
         # Accounts whose balance and whole transaction feed this run read.
         # One skipped, throttled or cut short may be missing rows (a card
         # payment among them), so the card mirror check leaves it out.
@@ -5473,6 +5488,7 @@ async def _sync_connection(
                             synced_payee_id=(
                                 existing_tx.payee_id if payee_was_empty else None
                             ),
+                            split_later=loan_splits,
                         )
                     # Self-heal bill linkage: a tx that pre-dates the bills
                     # feature (or whose bill we hadn't ingested last time)
@@ -5561,6 +5577,7 @@ async def _sync_connection(
                             session, user_id, synced_dup,
                             manual_description=manual_description,
                             synced_payee_id=linked_payee_id,
+                            split_later=loan_splits,
                         )
                         _relink_bill(synced_dup, txn_data, account, bills_by_external_id)
                     elif synced_dup.external_id != txn_data.external_id:
@@ -5652,7 +5669,7 @@ async def _sync_connection(
                 )
                 if split_source is not None:
                     category_line_service.copy_lines_to(transaction, split_source.category_lines)
-                preview = await preview_rules_for_transaction(
+                preview, rule_loan_id = await preview_rules_and_loan(
                     session, user_id, transaction
                 )
 
@@ -5742,6 +5759,11 @@ async def _sync_connection(
                     )
                     if preview.is_ignored:
                         placeholder.is_ignored = True
+                    if rule_loan_id is not None:
+                        # The placeholder now stands for the charge; a pending
+                        # one splits when it posts, and a split across
+                        # categories it already has wins (ADR 0069).
+                        loan_splits.append((placeholder, rule_loan_id))
                     merged_count += 1
                     continue
 
@@ -5771,6 +5793,7 @@ async def _sync_connection(
                 await apply_rules_to_transaction(
                     session, user_id, transaction,
                     skip_category_rules=split_source is not None,
+                    split_later=loan_splits,
                 )
                 if recurring_link_for_split is not None:
                     # A split bill hands its parts to the charge it claims.
@@ -5844,6 +5867,7 @@ async def _sync_connection(
                             unseen_pending,
                             bills_by_external_id,
                             known_linked_card_numbers,
+                            loan_splits,
                         )
                         if promoted_id:
                             promoted_ids.add(promoted_id)
@@ -5931,6 +5955,11 @@ async def _sync_connection(
             promoted_external_ids=promoted_txn_external_ids,
             skip_account_ids=incomplete_fetch_account_ids | throttled_account_ids,
         )
+
+        # Once every row has its parts and mirrors, transfers and phantom twins
+        # are settled: a split across categories wins, and neither an ignored
+        # card mirror, a transfer leg nor a removed twin is a loan payment.
+        await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
         # The opening balances above were reconciled with the phantoms still
         # counted. Reconcile the open accounts that lost one again, so the

@@ -1,4 +1,5 @@
 import { forwardArrow } from '@/lib/format'
+import { getAccountName } from '@/lib/account-utils'
 import { useRef, useState, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -67,7 +68,7 @@ function SectionHeader({
   )
 }
 
-function actionSummary(actions: RuleAction[], categories: Category[], payeesList: Payee[], t: (key: string) => string): string {
+function actionSummary(actions: RuleAction[], categories: Category[], payeesList: Payee[], accountsList: { id: string; name: string; display_name?: string | null }[], t: (key: string) => string): string {
   const arrow = forwardArrow()
   return actions.map(a => {
     if (a.op === 'set_category') {
@@ -77,6 +78,10 @@ function actionSummary(actions: RuleAction[], categories: Category[], payeesList
     if (a.op === 'set_payee') {
       const p = payeesList.find(p => p.id === a.value)
       return p ? `${arrow} ${t('payees.payee')}: ${p.name}` : `${arrow} ${t('payees.payee')}`
+    }
+    if (a.op === 'split_loan_payment') {
+      const loan = accountsList.find(acc => acc.id === a.value)
+      return loan ? `${arrow} ${t('rules.splitLoanPayment')}: ${getAccountName(loan)}` : `${arrow} ${t('rules.splitLoanPayment')}`
     }
     if (a.op === 'set_description') {
       return `${arrow} ${t('rules.fieldDescription')}: ${a.value}`
@@ -92,6 +97,7 @@ const ACTION_FILTERS = [
   { value: 'set_description', label: 'rules.setDescription' },
   { value: 'set_payee', label: 'rules.setPayee' },
   { value: 'append_notes', label: 'rules.appendNotes' },
+  { value: 'split_loan_payment', label: 'rules.splitLoanPayment' },
   { value: 'ignore', label: 'rules.ignoreAction' },
 ] as const
 
@@ -654,7 +660,7 @@ export default function RulesPage() {
                       {conditionSummary(rule.conditions, rule.conditions_op, t, (c) => c.field === 'payee_id' ? (payees.find(p => p.id === c.value)?.name ?? String(c.value)) : undefined)}
                     </p>
                     <p className="text-xs text-emerald-600 font-medium mt-0.5">
-                      {actionSummary(rule.actions, displayCategories, payees, t)}
+                      {actionSummary(rule.actions, displayCategories, payees, accountsList ?? [], t)}
                     </p>
                   </div>
                   {canWrite && (

@@ -248,6 +248,7 @@ export function LoanScheduleCard({
                 <button
                   type="button"
                   className="font-medium text-primary hover:underline"
+                  aria-label={t('loans.enterRateFor', { date: day(date) })}
                   onClick={() => onEnterRate(date)}
                 >
                   {t('loans.enterRate')}

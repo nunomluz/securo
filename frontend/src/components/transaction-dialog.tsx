@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { useDateLocale, useDisplayLocale } from '@/hooks/use-display-locale'
 import { formatAmountInput, formatCurrency, parseAmountInput } from '@/lib/format'
-import { amountToCents, parseCents } from '@/lib/mortgage-split'
+import { amountToCents, parseCents, partsTotalCents } from '@/lib/mortgage-split'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/contexts/auth-context'
 import { WorkspaceContext, useHasModule } from '@/contexts/workspace-context'
@@ -75,7 +75,7 @@ export type TransactionSavePayload = TransactionEditPayload & {
 }
 
 type TransactionAccount = Pick<Account, 'id' | 'name'> & Partial<Pick<Account,
-  'display_name' | 'masked_number' | 'institution_name' | 'institution_logo_url' | 'type' | 'currency' | 'secured_asset_id' | 'loan_kind'
+  'display_name' | 'masked_number' | 'institution_name' | 'institution_logo_url' | 'type' | 'currency' | 'secured_asset_id' | 'loan_kind' | 'connection_id'
 >>
 
 const originBadgeClass = 'max-w-full justify-start whitespace-normal bg-background ps-1 pe-2 text-[11px] font-normal'
@@ -2442,6 +2442,14 @@ function TransactionForm({
 
 const KNOWN_LOAN_KINDS = new Set(['mortgage', 'auto', 'personal', 'student', 'other'])
 
+interface MortgagePartDraft {
+  principal: string
+  interest: string
+  kind: 'regular' | 'early_repayment'
+  fee: string
+  effect: 'reduce_payment' | 'reduce_term'
+}
+
 function MortgagePaymentEditor({
   transaction,
   accounts,
@@ -2451,6 +2459,7 @@ function MortgagePaymentEditor({
 }) {
   const { t } = useTranslation()
   const id = useId()
+  const displayLocale = useDisplayLocale()
   const queryClient = useQueryClient()
   const loans = useMemo(
     () => accounts.filter(account => account.type === 'loan' && Boolean(transaction.currency) && account.currency === transaction.currency),
@@ -2462,12 +2471,34 @@ function MortgagePaymentEditor({
     queryKey: ['mortgage-payment', transaction.id],
     queryFn: () => mortgagePaymentsApi.get(transaction.id),
   })
-  const [draftAmounts, setDraftAmounts] = useState<Record<string, { principal: string; interest: string }> | null>(null)
+  const [draftAmounts, setDraftAmounts] = useState<Record<string, MortgagePartDraft> | null>(null)
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null)
   const isExpanded = expandedOverride ?? !!data?.allocations.length
-  const amounts = draftAmounts ?? Object.fromEntries((data?.allocations ?? []).map(row => [row.loan_account_id, {
-    principal: String(row.principal_amount), interest: String(row.interest_amount),
-  }]))
+  // A payment split across several loans cannot be guessed, so only a single
+  // loan is asked about, and only for a payment with no saved split. The
+  // backend matches the payment to an instalment and works the interest out
+  // from the loan's real balance.
+  const suggestionLoan = loans.length === 1 && account?.type !== 'loan' ? loans[0] : undefined
+  const paymentAmount = Number(transaction.amount)
+  const { data: suggested } = useQuery({
+    queryKey: ['accounts', suggestionLoan?.id, 'suggested-payment-split', transaction.date, paymentAmount],
+    queryFn: () => accountsApi.suggestedPaymentSplit(suggestionLoan!.id, transaction.date.slice(0, 10), paymentAmount),
+    enabled: !!suggestionLoan && isExpanded && !!data && data.allocations.length === 0,
+    retry: false,
+  })
+  const suggestion = (() => {
+    if (!suggestionLoan || !suggested || !data || data.allocations.length > 0) return null
+    return { loanId: suggestionLoan.id, split: suggested, principal: suggested.principal, interest: suggested.interest }
+  })()
+  const amounts: Record<string, MortgagePartDraft> = draftAmounts ?? (suggestion
+    ? { [suggestion.loanId]: { principal: suggestion.principal, interest: suggestion.interest, kind: 'regular', fee: '', effect: 'reduce_payment' } }
+    : Object.fromEntries((data?.allocations ?? []).map(row => [row.loan_account_id, {
+      principal: String(row.principal_amount),
+      interest: String(row.interest_amount),
+      kind: row.kind ?? 'regular',
+      fee: row.fee_amount ? String(row.fee_amount) : '',
+      effect: row.early_effect ?? 'reduce_payment',
+    } as MortgagePartDraft])))
   const { data: propertyAssets } = useQuery({
     queryKey: ['assets'],
     queryFn: () => assetsApi.list(),
@@ -2485,12 +2516,26 @@ function MortgagePaymentEditor({
   }
   const save = useMutation({
     mutationFn: () => mortgagePaymentsApi.replace(transaction.id, loans
-      .filter(item => amounts[item.id])
-      .map(item => ({
-        loan_account_id: item.id,
-        principal_amount: (parseCents(amounts[item.id].principal) ?? 0) / 100,
-        interest_amount: (parseCents(amounts[item.id].interest) ?? 0) / 100,
-      }))),
+      // A part nothing was typed into (touching only its kind makes a draft)
+      // is no part: the loan gets an entry once an amount is typed.
+      .filter(item => {
+        const part = amounts[item.id]
+        if (!part) return false
+        return [part.principal, part.interest, part.kind === 'early_repayment' ? part.fee : '']
+          .some(value => (parseCents(value) ?? 0) > 0)
+      })
+      .map(item => {
+        const part = amounts[item.id]
+        const base = {
+          loan_account_id: item.id,
+          principal_amount: (parseCents(part.principal) ?? 0) / 100,
+          interest_amount: (parseCents(part.interest) ?? 0) / 100,
+        }
+        // A regular part carries no fee and no effect, whatever was typed
+        // before the person switched it back from an early repayment.
+        if (part.kind !== 'early_repayment') return base
+        return { ...base, kind: 'early_repayment' as const, fee_amount: (parseCents(part.fee) ?? 0) / 100, early_effect: part.effect }
+      })),
     onSuccess: async () => {
       await refreshMortgageData()
       toast.success(t('transactions.mortgageSaved'))
@@ -2508,17 +2553,18 @@ function MortgagePaymentEditor({
   })
   if (account?.type === 'loan' || loans.length === 0) return null
   // Compare whole cents: the backend requires two decimals and an exact total.
-  const parts = loans.flatMap(item => {
+  // A fee only counts on an early repayment; a regular part's is ignored.
+  const entered = loans.flatMap(item => {
     const value = amounts[item.id]
-    return value ? [parseCents(value.principal), parseCents(value.interest)] : []
+    return value ? [{ ...value, fee: value.kind === 'early_repayment' ? value.fee : '' }] : []
   })
-  const partsValid = parts.every(cents => cents !== null)
-  const totalCents = parts.reduce<number>((sum, cents) => sum + (cents ?? 0), 0)
+  const totalOrNull = partsTotalCents(entered)
+  const partsValid = totalOrNull !== null
+  const totalCents = totalOrNull ?? 0
   const total = totalCents / 100
   // Share of the payment, not of the parts entered so far: the label says
   // "payment split", and while the parts are still short of the payment a
   // denominator of their own sum reads as 100% of a payment half allocated.
-  const paymentAmount = Number(transaction.amount)
   const percentage = (value: string, totalAmount: number) => totalAmount ? (Number(value || 0) / totalAmount * 100).toFixed(1) : '0.0'
   return (
     <section className="rounded-lg border border-border p-3 space-y-3">
@@ -2529,7 +2575,9 @@ function MortgagePaymentEditor({
       {isExpanded && <>
       <p className="text-xs text-muted-foreground">{t('transactions.mortgageCurrencyHint', { currency: transaction.currency })}</p>
       {loans.map(loan => {
-        const value = amounts[loan.id] ?? { principal: '', interest: '' }
+        const value: MortgagePartDraft = amounts[loan.id] ?? { principal: '', interest: '', kind: 'regular', fee: '', effect: 'reduce_payment' }
+        const setPart = (change: Partial<MortgagePartDraft>) => setDraftAmounts(prev => ({ ...(prev ?? amounts), [loan.id]: { ...value, ...change } }))
+        const isEarly = value.kind === 'early_repayment'
         const propertyName = propertyAssets?.find(asset => asset.id === loan.secured_asset_id)?.name
         const loanKindLabel =
           !loan.secured_asset_id && loan.loan_kind && KNOWN_LOAN_KINDS.has(loan.loan_kind)
@@ -2549,13 +2597,44 @@ function MortgagePaymentEditor({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label htmlFor={`${id}-${loan.id}-principal`} className="text-xs text-muted-foreground">{t('transactions.mortgagePrincipal')}
-              <Input id={`${id}-${loan.id}-principal`} type="number" min="0" step="0.01" value={value.principal} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} onChange={e => setDraftAmounts(prev => ({ ...(prev ?? amounts), [loan.id]: { ...value, principal: e.target.value } }))} />
+              <Input id={`${id}-${loan.id}-principal`} type="number" min="0" step="0.01" value={value.principal} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} onChange={e => setPart({ principal: e.target.value })} />
               </label>
               <label htmlFor={`${id}-${loan.id}-interest`} className="text-xs text-muted-foreground">{t('transactions.mortgageInterest')}
-              <Input id={`${id}-${loan.id}-interest`} type="number" min="0" step="0.01" value={value.interest} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} onChange={e => setDraftAmounts(prev => ({ ...(prev ?? amounts), [loan.id]: { ...value, interest: e.target.value } }))} />
+              <Input id={`${id}-${loan.id}-interest`} type="number" min="0" step="0.01" value={value.interest} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} onChange={e => setPart({ interest: e.target.value })} />
               </label>
             </div>
-            <p className="text-xs text-muted-foreground">{t('transactions.mortgageSplitPercentages', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount) })}</p>
+            <label htmlFor={`${id}-${loan.id}-kind`} className="block text-xs text-muted-foreground">{t('transactions.mortgageKind')}
+              <select id={`${id}-${loan.id}-kind`} className="mt-1 block h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground" value={value.kind} onChange={e => setPart({ kind: e.target.value as MortgagePartDraft['kind'] })}>
+                <option value="regular">{t('transactions.mortgageKindRegular')}</option>
+                <option value="early_repayment">{t('transactions.mortgageKindEarly')}</option>
+              </select>
+            </label>
+            {isEarly && <>
+              <label htmlFor={`${id}-${loan.id}-fee`} className="block text-xs text-muted-foreground">{t('transactions.mortgageFee')}
+                <Input id={`${id}-${loan.id}-fee`} type="number" min="0" step="0.01" value={value.fee} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} onChange={e => setPart({ fee: e.target.value })} />
+              </label>
+              <fieldset className="space-y-1">
+                <legend className="text-xs text-muted-foreground">{t('transactions.mortgageEffect')}</legend>
+                {(['reduce_payment', 'reduce_term'] as const).map(option => (
+                  <label key={option} className="flex items-center gap-2 text-xs">
+                    <input type="radio" name={`${id}-${loan.id}-effect`} checked={value.effect === option} onChange={() => setPart({ effect: option })} />
+                    {t(option === 'reduce_payment' ? 'transactions.mortgageEffectReducePayment' : 'transactions.mortgageEffectReduceTerm')}
+                  </label>
+                ))}
+              </fieldset>
+            </>}
+            {suggestion?.loanId === loan.id && !draftAmounts?.[loan.id] && (
+              <p className="text-xs text-muted-foreground">
+                {t('transactions.mortgageBalanceFill', {
+                  balance: formatCurrency(Number(suggestion.split.balance), transaction.currency, displayLocale),
+                  rate: new Intl.NumberFormat(displayLocale, { maximumFractionDigits: 6 }).format(Number(suggestion.split.rate)),
+                })}
+                {!suggestion.split.rate_confirmed && ' ' + t('transactions.mortgageRateEstimated')}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">{value.kind === 'early_repayment' && Number(value.fee || 0) > 0
+              ? t('transactions.mortgageSplitPercentagesWithFee', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount), fee: percentage(value.fee, paymentAmount) })
+              : t('transactions.mortgageSplitPercentages', { principal: percentage(value.principal, paymentAmount), interest: percentage(value.interest, paymentAmount) })}</p>
           </div>
         )
       })}
@@ -2564,7 +2643,7 @@ function MortgagePaymentEditor({
         {save.isPending ? t('common.saving') : t('transactions.saveMortgageAllocation')}
       </Button>
       {data?.allocations.length ? <Button type="button" size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>{t('transactions.removeMortgageAllocation')}</Button> : null}
-      {data?.allocations.length ? <p className="text-xs text-muted-foreground">{t('transactions.mortgageSavedSummary', { principal: data.principal_total.toFixed(2), interest: data.interest_total.toFixed(2), currency: data.currency, principalPercentage: data.principal_percentage.toFixed(1), interestPercentage: data.interest_percentage.toFixed(1) })}</p> : null}
+      {data?.allocations.length ? <p className="text-xs text-muted-foreground">{t(data.fee_total ? 'transactions.mortgageSavedSummaryWithFee' : 'transactions.mortgageSavedSummary', { principal: data.principal_total.toFixed(2), interest: data.interest_total.toFixed(2), fee: (data.fee_total ?? 0).toFixed(2), currency: data.currency, principalPercentage: data.principal_percentage.toFixed(1), interestPercentage: data.interest_percentage.toFixed(1), feePercentage: (data.fee_percentage ?? 0).toFixed(1) })}</p> : null}
       {data?.allocations.some(row => row.historical) && <p className="text-xs text-muted-foreground">{t('transactions.mortgageHistoricalNote')}</p>}
       {data?.allocations.some(row => row.bank_managed) && <p className="text-xs text-muted-foreground">{t('transactions.mortgageBankManagedNote')}</p>}
       </>}

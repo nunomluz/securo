@@ -17,7 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.account import Account
 from app.models.loan_contract_period import LoanContractPeriod
 from app.models.loan_rate_override import LoanRateOverride
+from app.models.mortgage_payment_allocation import MortgagePaymentAllocation
 from app.models.reference_rate import ReferenceRate
+from app.models.transaction import Transaction
 from app.schemas.loan_terms import (
     LoanContractPeriodInput,
     LoanContractPeriodsReplace,
@@ -498,7 +500,37 @@ async def schedule_inputs(
             )
         )
         index_values = {(code, month): value for code, month, value in result.all()}
-    return periods, index_values, overrides, []
+    return periods, index_values, overrides, await _early_repayments(session, account)
+
+
+async def _early_repayments(session: AsyncSession, account: Account) -> list[EarlyRepayment]:
+    """The loan's early repayments, dated by their bank payment.
+
+    Only a posted payment that is not ignored counts, as only such a payment
+    can take a breakdown: a pending one may still change or vanish.
+    """
+    result = await session.execute(
+        select(
+            Transaction.date,
+            MortgagePaymentAllocation.principal_amount,
+            MortgagePaymentAllocation.early_effect,
+        )
+        .join(Transaction, Transaction.id == MortgagePaymentAllocation.payment_transaction_id)
+        .where(
+            MortgagePaymentAllocation.loan_account_id == account.id,
+            MortgagePaymentAllocation.workspace_id == account.workspace_id,
+            MortgagePaymentAllocation.kind == "early_repayment",
+            Transaction.workspace_id == account.workspace_id,
+            Transaction.status == "posted",
+            Transaction.is_ignored.is_(False),
+        )
+        .order_by(Transaction.date, MortgagePaymentAllocation.id)
+    )
+    return [
+        EarlyRepayment(day, principal, effect)
+        for day, principal, effect in result.all()
+        if effect is not None and principal > 0
+    ]
 
 
 def next_reset_date(

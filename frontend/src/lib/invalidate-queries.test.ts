@@ -41,6 +41,7 @@ describe('invalidateFinancialQueries', () => {
       ['goals', 'active'],
       ['goals', 'history', 'workspace', 'goal'],
       ['drill-down', 'transactions'],
+      ['mortgage-payment', 'tx-1'],
       ['recurring', 'recent-price-changes', 20],
       ['recurring', 'recent-price-changes', 1],
       ['recurring', 'price-history', 'rt-1'],

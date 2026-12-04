@@ -2,7 +2,18 @@ import uuid
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import CheckConstraint, ForeignKey, Numeric, UniqueConstraint, event
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Numeric,
+    String,
+    UniqueConstraint,
+    event,
+    func,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,6 +34,27 @@ class MortgagePaymentAllocation(Base):
         ),
         CheckConstraint("principal_amount >= 0", name="ck_mortgage_payment_principal_nonnegative"),
         CheckConstraint("interest_amount >= 0", name="ck_mortgage_payment_interest_nonnegative"),
+        CheckConstraint("fee_amount >= 0", name="ck_mortgage_payment_fee_nonnegative"),
+        CheckConstraint(
+            "kind IN ('regular', 'early_repayment')", name="ck_mortgage_payment_kind"
+        ),
+        CheckConstraint(
+            "early_effect IS NULL OR early_effect IN ('reduce_payment', 'reduce_term')",
+            name="ck_mortgage_payment_early_effect_value",
+        ),
+        # An early repayment says what it does to the loan; a regular part says nothing.
+        CheckConstraint(
+            "(kind = 'early_repayment' AND early_effect IS NOT NULL)"
+            " OR (kind <> 'early_repayment' AND early_effect IS NULL)",
+            name="ck_mortgage_payment_early_effect",
+        ),
+        # The reports probe every row for an early repayment's principal; the
+        # few early repayments are all this index holds.
+        Index(
+            "ix_mortgage_payment_allocations_early_payment",
+            "payment_transaction_id",
+            postgresql_where=text("kind = 'early_repayment'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -39,6 +71,10 @@ class MortgagePaymentAllocation(Base):
     )
     principal_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     interest_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    kind: Mapped[str] = mapped_column(String(20), server_default="regular")
+    # The prepayment fee is paid from the bank account but never posted to the loan.
+    fee_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), server_default=text("0"))
+    early_effect: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     loan_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("transactions.id", ondelete="CASCADE"),
@@ -47,6 +83,24 @@ class MortgagePaymentAllocation(Base):
     )
 
 
+def early_repayment_principal_of(payment_transaction_id):
+    """SQL scalar: the principal of the early repayments booked on a payment.
+
+    Correlated with the enclosing query's ``transactions`` row, zero when the
+    payment has none. Counted whatever the payment's status: whether the row
+    reaches a total at all is decided where it is summed.
+    ``Transaction.early_repayment_principal`` and
+    ``_query_filters.early_repayment_principal`` both read it.
+    """
+    return (
+        select(func.coalesce(func.sum(MortgagePaymentAllocation.principal_amount), 0))
+        .where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_transaction_id,
+            MortgagePaymentAllocation.kind == "early_repayment",
+        )
+        .correlate_except(MortgagePaymentAllocation)
+        .scalar_subquery()
+    )
 
 
 def _install_principal_cleanup(target, connection, **kw) -> None:

@@ -1758,3 +1758,146 @@ it('shows propertyName for a secured loan and loan_kind badge for an unsecured l
   expect(within(breakdownSection).getByText(t('accounts.loanKinds.personal'))).toBeInTheDocument()
   expect(within(breakdownSection).queryByText(t('accounts.loanKinds.mortgage'))).not.toBeInTheDocument()
 })
+
+describe('early repayment in the mortgage breakdown', () => {
+  function renderBreakdown(
+    extraLoans: Account[] = [],
+    saved: Partial<Awaited<ReturnType<typeof mortgagePayments.get>>> = {},
+  ) {
+    vi.spyOn(currencies, 'list').mockResolvedValue([])
+    vi.spyOn(payees, 'list').mockResolvedValue([])
+    vi.spyOn(groups, 'list').mockResolvedValue([])
+    vi.spyOn(assets, 'list').mockResolvedValue([])
+    vi.spyOn(mortgagePayments, 'get').mockResolvedValue({
+      payment_transaction_id: 'tx-1160-leg',
+      payment_amount: 250,
+      currency: 'USD',
+      payment_account_name: 'Zeta Bank',
+      allocations: [],
+      principal_total: 0,
+      interest_total: 0,
+      principal_percentage: 0,
+      interest_percentage: 0,
+      ...saved,
+    })
+    const replace = vi.spyOn(mortgagePayments, 'replace').mockResolvedValue({} as never)
+    const securedLoan = {
+      id: 'loan-1', name: 'Mortgage', type: 'loan', currency: 'USD', secured_asset_id: 'property-1',
+    } as Account
+    const rendered = renderWithProviders(
+      <TransactionDialog
+        open
+        onClose={vi.fn()}
+        transaction={transferLegFixture('pair-1160', { source: 'sync', transfer_pair_id: null })}
+        categories={[]}
+        categoryGroups={[]}
+        accounts={[...accountFixtures, securedLoan, ...extraLoans]}
+        onSave={vi.fn()}
+        loading={false}
+        error={null}
+      />,
+    )
+    return { ...rendered, replace }
+  }
+
+  it('saves an early repayment with its fee and effect', async () => {
+    const { user, replace } = renderBreakdown()
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    await user.selectOptions(await screen.findByLabelText(t('transactions.mortgageKind')), 'early_repayment')
+    await user.type(screen.getByLabelText(t('transactions.mortgagePrincipal')), '200')
+    await user.type(screen.getByLabelText(t('transactions.mortgageInterest')), '30')
+    await user.type(screen.getByLabelText(t('transactions.mortgageFee')), '20')
+    await user.click(screen.getByLabelText(t('transactions.mortgageEffectReduceTerm')))
+    await user.click(screen.getByRole('button', { name: t('transactions.saveMortgageAllocation') }))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('tx-1160-leg', [{
+      loan_account_id: 'loan-1',
+      principal_amount: 200,
+      interest_amount: 30,
+      kind: 'early_repayment',
+      fee_amount: 20,
+      early_effect: 'reduce_term',
+    }]))
+  })
+
+  it('shows the fee in the split as it is typed', async () => {
+    const { user } = renderBreakdown()
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    await user.selectOptions(await screen.findByLabelText(t('transactions.mortgageKind')), 'early_repayment')
+    await user.type(screen.getByLabelText(t('transactions.mortgagePrincipal')), '200')
+    await user.type(screen.getByLabelText(t('transactions.mortgageInterest')), '30')
+    await user.type(screen.getByLabelText(t('transactions.mortgageFee')), '20')
+
+    expect(
+      screen.getByText(t('transactions.mortgageSplitPercentagesWithFee', { principal: '80.0', interest: '12.0', fee: '8.0' })),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the saved fee next to principal and interest', async () => {
+    // A saved breakdown opens on its own.
+    renderBreakdown([], {
+      allocations: [{
+        loan_account_id: 'loan-1', loan_account_name: 'Mortgage', principal_amount: 200, interest_amount: 30,
+        kind: 'early_repayment', fee_amount: 20, early_effect: 'reduce_term', historical: false, bank_managed: false,
+      } as never],
+      principal_total: 200,
+      interest_total: 30,
+      fee_total: 20,
+      principal_percentage: 80,
+      interest_percentage: 12,
+      fee_percentage: 8,
+    })
+
+    expect(await screen.findByText(t('transactions.mortgageSavedSummaryWithFee', {
+      principal: '200.00', interest: '30.00', fee: '20.00', currency: 'USD',
+      principalPercentage: '80.0', interestPercentage: '12.0', feePercentage: '8.0',
+    }))).toBeInTheDocument()
+  })
+
+  it('sends no part for a loan nothing was typed into, only its kind touched', async () => {
+    const second = {
+      id: 'loan-2', name: 'Second loan', type: 'loan', currency: 'USD', secured_asset_id: 'property-2',
+    } as Account
+    const { user, replace } = renderBreakdown([second])
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    const principals = await screen.findAllByLabelText(t('transactions.mortgagePrincipal'))
+    await user.type(principals[0], '250')
+    const kinds = screen.getAllByLabelText(t('transactions.mortgageKind'))
+    await user.selectOptions(kinds[1], 'early_repayment')
+    await user.click(screen.getByRole('button', { name: t('transactions.saveMortgageAllocation') }))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(replace.mock.calls[0][1]).toEqual([
+      { loan_account_id: 'loan-1', principal_amount: 250, interest_amount: 0 },
+    ])
+  })
+
+  it('a regular breakdown sends no fee', async () => {
+    const { user, replace } = renderBreakdown()
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    await user.type(await screen.findByLabelText(t('transactions.mortgagePrincipal')), '200')
+    await user.type(screen.getByLabelText(t('transactions.mortgageInterest')), '50')
+    await user.click(screen.getByRole('button', { name: t('transactions.saveMortgageAllocation') }))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(replace.mock.calls[0][1]).toEqual([
+      { loan_account_id: 'loan-1', principal_amount: 200, interest_amount: 50 },
+    ])
+  })
+
+  it('drops the fee and effect when an early repayment goes back to regular', async () => {
+    const { user, replace } = renderBreakdown()
+    await user.click(await screen.findByRole('button', { name: t('transactions.mortgageAllocation') }))
+    await user.selectOptions(await screen.findByLabelText(t('transactions.mortgageKind')), 'early_repayment')
+    await user.type(screen.getByLabelText(t('transactions.mortgageFee')), '20')
+    await user.selectOptions(screen.getByLabelText(t('transactions.mortgageKind')), 'regular')
+    await user.type(screen.getByLabelText(t('transactions.mortgagePrincipal')), '200')
+    await user.type(screen.getByLabelText(t('transactions.mortgageInterest')), '50')
+    await user.click(screen.getByRole('button', { name: t('transactions.saveMortgageAllocation') }))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1))
+    expect(replace.mock.calls[0][1]).toEqual([
+      { loan_account_id: 'loan-1', principal_amount: 200, interest_amount: 50 },
+    ])
+  })
+})

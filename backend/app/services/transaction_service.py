@@ -72,7 +72,11 @@ from app.services import (
 from app.services.account_service import get_account, get_running_balances
 from app.services.primary_restamp_service import typed_primary_amount
 from app.services.credit_card_service import apply_effective_date, cc_cycle_bill_due_dates
-from app.services.rule_service import apply_rules_to_transaction
+from app.services.rule_service import (
+    LoanSplitCandidates,
+    apply_rules_to_transaction,
+    split_loan_payments_in_date_order,
+)
 from app.services.transfer_detection_service import detect_transfer_pairs
 from app.services.fx_rate_service import (
     ACCOUNT_AMOUNT_FROM_BANK,
@@ -1089,11 +1093,17 @@ async def get_transactions(
         # The part takes the abs, the fraction keeps its sign: a sync that
         # shrinks the row below the other members' shares leaves the viewer
         # a negative remainder, and the dashboard counts it that way.
+        # `amount` is the part that counts as P/L, `whole` the money that
+        # moved; they differ only for an early repayment, whose principal
+        # went to the loan and is not an expense.
         parts_query = with_category_lines(
             select(
                 Transaction.type,
                 pnl_filter.label("counts"),
                 (func.abs(line_primary_or_amount(viewer)) * viewer_share_fraction).label("amount"),
+                (
+                    func.abs(line_primary_or_amount(viewer, pnl=False)) * viewer_share_fraction
+                ).label("whole"),
             ).select_from(Transaction)
         ).where(Transaction.id.in_(scope_ids))
         if filter_category_ids:
@@ -1116,6 +1126,7 @@ async def get_transactions(
                 parts_subq.c.type,
                 parts_subq.c.counts,
                 func.coalesce(func.sum(parts_subq.c.amount), 0),
+                func.coalesce(func.sum(parts_subq.c.whole), 0),
             ).group_by(parts_subq.c.type, parts_subq.c.counts)
         )
         income = Decimal("0")
@@ -1123,13 +1134,18 @@ async def get_transactions(
         # Excluded: the absolute total of everything filtered out of P/L for
         # the same rows (the complement of `counts_as_pnl`). Surfaces
         # transfer-like movement (e.g. how much was moved/invested) without
-        # distorting income/expense/net.
+        # distorting income/expense/net. An early repayment's principal is
+        # out of P/L too, so it lands here.
         excluded = Decimal("0")
-        for row_type, counts, row_total in summary_rows:
+        for row_type, counts, row_total, row_whole in summary_rows:
             row_total = Decimal(str(row_total or 0))
+            row_whole = Decimal(str(row_whole or 0))
             if not counts:
-                excluded += row_total
-            elif row_type == "credit":
+                excluded += row_whole
+                continue
+            if row_whole != row_total:
+                excluded += row_whole - row_total
+            if row_type == "credit":
                 income += row_total
             elif row_type == "debit":
                 expense += row_total
@@ -1817,10 +1833,14 @@ async def create_transaction(
     # category alone (they still rename, set the payee, and so on).
     await category_line_service.replace_lines(session, transaction, data.category_lines)
 
-    # Apply rules only if no explicit category provided
+    # Apply rules only if no explicit category provided. A mortgage split
+    # waits until the row is stamped and paired: a transfer leg is not a
+    # loan payment, and the principal entry reads the stamped rate.
+    loan_splits: LoanSplitCandidates = []
     if not data.category_id:
         await apply_rules_to_transaction(
-            session, user_id, transaction, skip_category_rules=splits_by_category
+            session, user_id, transaction, skip_category_rules=splits_by_category,
+            split_later=loan_splits,
         )
 
     # Stamp primary currency amount (manual override or auto)
@@ -1848,6 +1868,7 @@ async def create_transaction(
     # rows that were already there are never paired on the strength of a
     # third one arriving.
     await detect_transfer_pairs(session, workspace_id, candidate_ids=[transaction.id])
+    await split_loan_payments_in_date_order(session, loan_splits, user_id)
 
     await session.commit()
     await session.refresh(transaction, ["category", "splits", "category_lines"])

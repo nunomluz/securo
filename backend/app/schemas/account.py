@@ -237,6 +237,15 @@ class LoanInstallmentRead(BaseModel):
     rate_estimated: bool = False
 
 
+class LoanEarlyRepaymentRead(BaseModel):
+    """An early repayment the schedule applied: the principal it took off the debt."""
+
+    date: date
+    principal: float
+    # "reduce_payment" or "reduce_term".
+    effect: str
+
+
 class LoanScheduleRead(BaseModel):
     """A loan's payment schedule, computed from its contract terms on read."""
 
@@ -270,6 +279,24 @@ class LoanScheduleRead(BaseModel):
     current_rate_period: Optional[str] = None
     # The next date an indexed rate is set, within the term; null when none.
     next_reset_date: Optional[date] = None
+    # Early repayments on posted payments, as the schedule applied them.
+    early_repayments: list[LoanEarlyRepaymentRead] = []
+
+
+class SuggestedPaymentSplitRead(BaseModel):
+    """A payment to a loan split into a month's interest and principal."""
+
+    principal: Decimal
+    interest: Decimal
+    # The rate of the matched instalment (percent) and how it is quoted.
+    rate: Decimal
+    rate_period: str
+    # What the ledger says was owed before the payment's date.
+    balance: Decimal
+    # The instalment the payment was matched to.
+    due_date: date
+    # False while the rate is carried forward or estimated from the month.
+    rate_confirmed: bool
 
 
 class LoanBalanceUpdate(BaseModel):

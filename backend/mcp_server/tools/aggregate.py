@@ -107,7 +107,9 @@ async def aggregate(
     # Read category parts: a transaction split across categories becomes one
     # row per part, so every sum below takes the part's share and every
     # count is distinct per transaction.
-    amount_col = line_primary_or_amount()
+    # Transactions as they are, not income and expense: an early
+    # repayment sums whole, its principal included.
+    amount_col = line_primary_or_amount(pnl=False)
     category_col = line_category_id()
     tx_count = func.count(func.distinct(Transaction.id))
 
