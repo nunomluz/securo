@@ -614,4 +614,3 @@ def test_a_period_ending_before_its_first_instalment_ends_the_schedule_there():
     )
 
     assert timeline.installments[-1].due_date <= date(2025, 12, 15)
-

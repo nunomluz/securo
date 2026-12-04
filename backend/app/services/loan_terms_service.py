@@ -438,6 +438,11 @@ def _first_index_months(
     return earliest
 
 
+def index_months_read(period: LoanContractPeriod, first_payment_date: date) -> dict[str, date]:
+    """Per published index, the earliest month ``period`` reads, for the Euribor sync."""
+    return _first_index_months([_terms(period)], first_payment_date)
+
+
 async def schedule_inputs(
     session: AsyncSession, account: Account
 ) -> tuple[

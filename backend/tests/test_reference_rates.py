@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -6,23 +8,31 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from app.core.app_clock import app_today
 from app.models.loan_contract_period import LoanContractPeriod
 from app.models.reference_rate import ReferenceRate
 from app.providers import ecb_euribor
 from app.providers.ecb_euribor import EcbEuriborProvider
 from app.services import reference_rate_service
+from app.services.loan_schedule import add_months
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ecb_euribor_3m.csv"
 
 
 @pytest.fixture
 def ecb(monkeypatch):
-    """Serve the recorded response and log every request; no network."""
+    """Serve the recorded response from startPeriod on and log every request; no network."""
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(200, text=FIXTURE.read_text())
+        header, *rows = list(csv.reader(io.StringIO(FIXTURE.read_text())))
+        column = header.index("TIME_PERIOD")
+        out = io.StringIO()
+        csv.writer(out).writerows(
+            [header, *(row for row in rows if row[column] >= request.url.params["startPeriod"])]
+        )
+        return httpx.Response(200, text=out.getvalue())
 
     real = httpx.AsyncClient
     monkeypatch.setattr(
@@ -102,17 +112,20 @@ async def test_a_failed_request_does_not_leak_the_url(monkeypatch):
 async def test_sync_fetches_only_the_tenors_loans_use(
     session, test_account, test_workspace, ecb, switch_on
 ):
+    test_account.loan_first_payment_date = date(2025, 3, 15)
     session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 3, 15)))
     session.add(_period(test_account, test_workspace, "CUSTOM", date(2026, 1, 1)))
     await session.commit()
 
+    # The period from the first payment covers the loan from Feb 15, and that
+    # first reset reads the month before it.
     needed = await reference_rate_service.needed_indices(session)
-    assert needed == {"EURIBOR_3M": date(2025, 2, 1)}  # one month of lookback
+    assert needed == {"EURIBOR_3M": date(2025, 1, 1)}
 
     written = await reference_rate_service.sync_euribor(session)
     assert written == 3
     assert [r.url.path.split("/")[-1] for r in ecb] == ["M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA"]
-    assert ecb[0].url.params["startPeriod"] == "2025-02"
+    assert ecb[0].url.params["startPeriod"] == "2025-01"
     rows = (await session.execute(select(ReferenceRate))).scalars().all()
     assert {r.index_code for r in rows} == {"EURIBOR_3M"}
     assert all(r.source == "ecb" and r.fetched_at is not None for r in rows)
@@ -121,6 +134,7 @@ async def test_sync_fetches_only_the_tenors_loans_use(
 
 
 async def test_sync_is_idempotent(session, test_account, test_workspace, ecb, switch_on):
+    test_account.loan_first_payment_date = date(2025, 2, 1)
     session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 2, 1)))
     await session.commit()
 
@@ -137,6 +151,106 @@ async def test_sync_does_nothing_when_switched_off(session, test_account, test_w
     assert await reference_rate_service.sync_euribor(session) == 0
     assert ecb == []
     assert (await session.execute(select(ReferenceRate))).first() is None
+
+
+async def test_sync_writes_a_value_the_ecb_revised(session, test_account, test_workspace, ecb, switch_on):
+    test_account.loan_first_payment_date = date(2025, 2, 1)
+    session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 2, 1)))
+    session.add(
+        ReferenceRate(
+            index_code="EURIBOR_3M", period=date(2025, 1, 1), value=Decimal("2.5"), source="manual",
+            fetched_at=app_today(),
+        )
+    )
+    await session.commit()
+
+    assert await reference_rate_service.sync_euribor(session) == 3
+    session.expire_all()
+    jan = (
+        await session.execute(select(ReferenceRate).where(ReferenceRate.period == date(2025, 1, 1)))
+    ).scalar_one()
+    assert (jan.value, jan.source) == (Decimal("2.704273"), "ecb")
+
+
+async def test_a_fixing_period_from_the_first_payment_reads_its_own_month(
+    session, test_account, test_workspace
+):
+    test_account.loan_first_payment_date = date(2025, 3, 15)
+    session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 3, 15), index_method="fixing"))
+    await session.commit()
+
+    assert await reference_rate_service.needed_indices(session) == {"EURIBOR_3M": date(2025, 2, 1)}
+
+
+async def test_a_period_of_a_loan_without_a_first_payment_reads_nothing(session, test_account, test_workspace):
+    session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 3, 15)))
+    await session.commit()
+
+    assert await reference_rate_service.needed_indices(session) == {}
+
+
+async def test_a_loan_whose_resets_are_ahead_asks_from_a_published_month(
+    session, test_account, test_workspace, ecb, switch_on
+):
+    later = add_months(app_today().replace(day=15), 24)
+    test_account.loan_first_payment_date = app_today().replace(day=15)
+    session.add(_period(test_account, test_workspace, "EURIBOR_3M", later))
+    await session.commit()
+
+    await reference_rate_service.sync_euribor(session)
+
+    published = add_months(app_today().replace(day=1), -2)
+    assert ecb[0].url.params["startPeriod"] == f"{published.year:04d}-{published.month:02d}"
+
+
+async def test_one_tenor_failing_leaves_the_others_to_sync(
+    session, test_account, test_workspace, switch_on
+):
+    test_account.loan_first_payment_date = date(2025, 2, 1)
+    session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 2, 1)))
+    session.add(_period(test_account, test_workspace, "EURIBOR_6M", date(2025, 8, 1)))
+    await session.commit()
+
+    class Provider(EcbEuriborProvider):
+        async def fetch_monthly(self, index_code: str, start: date) -> dict[date, Decimal]:
+            if index_code == "EURIBOR_3M":
+                raise ValueError("Euribor provider request failed")
+            return {date(2025, 1, 1): Decimal("2.6")}
+
+    assert await reference_rate_service.sync_euribor(session, Provider()) == 1
+    rows = (await session.execute(select(ReferenceRate.index_code))).scalars().all()
+    assert rows == ["EURIBOR_6M"]
+
+
+async def test_a_short_row_in_the_feed_is_skipped(monkeypatch):
+    body = "TIME_PERIOD,OBS_VALUE\n2025-01\n2025-02,2.5\n"
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        ecb_euribor.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=body)), **kw),
+    )
+
+    rates = await EcbEuriborProvider().fetch_monthly("EURIBOR_3M", date(2025, 1, 1))
+
+    assert rates == {date(2025, 2, 1): Decimal("2.5")}
+
+
+def test_the_task_is_skipped_with_the_switch_off(monkeypatch):
+    from app.tasks import reference_rate_tasks
+
+    def no_sync():
+        raise AssertionError("nothing runs with the switch off")
+
+    monkeypatch.setattr(
+        reference_rate_tasks, "get_settings", lambda: type("S", (), {"euribor_sync_enabled": False})()
+    )
+    monkeypatch.setattr(reference_rate_tasks, "_sync", no_sync)
+
+    assert reference_rate_tasks.sync_euribor_rates() == {
+        "skipped": True,
+        "reason": "EURIBOR_SYNC_ENABLED is off",
+    }
 
 
 def test_the_beat_has_no_euribor_job_by_default(monkeypatch):

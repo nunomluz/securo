@@ -43,8 +43,9 @@ class LoanContractPeriodInput(BaseModel):
     # A new maturity or amortization method from this period on.
     term_end_date: Optional[date] = None
     amortization: Optional[LoanAmortization] = None
-    # Euribor periods only: the reset month's ECB average (the default) or the
-    # rate fixed on the reset day, which is estimated until the bank's is entered.
+    # Euribor periods only: the ECB average of the month lookback_months before
+    # the reset (the default), or the rate fixed on the reset day, estimated from
+    # the reset month's average until the bank's is entered.
     index_method: Optional[IndexMethod] = None
 
 

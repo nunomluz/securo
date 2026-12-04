@@ -42,6 +42,6 @@ class EcbEuriborProvider:
                 if not value.is_finite():
                     continue  # "NaN" parses as a Decimal but is not a rate
                 rates[date(int(year), int(month), 1)] = value
-            except (KeyError, ValueError, InvalidOperation):
-                continue  # a gap or a row in another shape is not a rate
+            except (KeyError, ValueError, InvalidOperation, AttributeError, TypeError):
+                continue  # a gap, a short row or a row in another shape is not a rate
         return rates
