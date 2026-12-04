@@ -38,6 +38,7 @@ vi.mock('@/components/loan-terms-section', () => ({
     <div>
       <p>{`terms ${accountId}: ${enterRateFor?.date ?? 'none'}`}</p>
       <Link to="/accounts/loan-b">to-loan-b</Link>
+      <Link to="/accounts/loan-a">to-loan-a</Link>
     </div>
   ),
 }))
@@ -72,5 +73,18 @@ describe('entering a rate from the loan schedule', () => {
 
     expect(await screen.findByText('terms loan-b: none')).toBeInTheDocument()
     await waitFor(() => expect(api.accounts.get).toHaveBeenCalledWith('loan-b'))
+  })
+
+  it('does not ask again on coming back to the loan it was asked on', async () => {
+    const { user } = renderWithProviders(<AccountDetailPage />, { route: '/accounts/loan-a', path: '/accounts/:id' })
+
+    await user.click(await screen.findByRole('button', { name: 'enter-rate' }))
+    expect(await screen.findByText('terms loan-a: 2026-04-15')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: 'to-loan-b' }))
+    expect(await screen.findByText('terms loan-b: none')).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'to-loan-a' }))
+
+    expect(await screen.findByText('terms loan-a: none')).toBeInTheDocument()
   })
 })

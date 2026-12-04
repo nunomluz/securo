@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -145,6 +145,7 @@ async def test_sync_is_idempotent(session, test_account, test_workspace, ecb, sw
 
 
 async def test_sync_does_nothing_when_switched_off(session, test_account, test_workspace, ecb):
+    test_account.loan_first_payment_date = date(2025, 2, 1)
     session.add(_period(test_account, test_workspace, "EURIBOR_3M", date(2025, 2, 1)))
     await session.commit()
 
@@ -159,7 +160,7 @@ async def test_sync_writes_a_value_the_ecb_revised(session, test_account, test_w
     session.add(
         ReferenceRate(
             index_code="EURIBOR_3M", period=date(2025, 1, 1), value=Decimal("2.5"), source="manual",
-            fetched_at=app_today(),
+            fetched_at=datetime.now(timezone.utc),
         )
     )
     await session.commit()

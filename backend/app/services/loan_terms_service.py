@@ -127,6 +127,7 @@ _PERIOD_FIELDS = (
     "reset_anchor_date",
     "term_end_date",
     "amortization",
+    "index_method",
 )
 
 

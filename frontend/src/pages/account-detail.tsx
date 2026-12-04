@@ -287,8 +287,14 @@ export default function AccountDetailPage() {
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
   // The schedule card asks the terms section to open its rate entry on a reset date.
-  // Kept with the loan it was asked on, so opening another loan does not inherit it.
+  // Kept with the loan it was asked on, and dropped on leaving it, so neither another
+  // loan nor a return to this one replays it.
   const [enterRateFor, setEnterRateFor] = useState<{ accountId: string; date: string; nonce: number } | null>(null)
+  const [enterRateAccountId, setEnterRateAccountId] = useState(id)
+  if (enterRateAccountId !== id) {
+    setEnterRateAccountId(id)
+    setEnterRateFor(null)
+  }
   const [editingTx, setEditingTx] = useState<Transaction | null>(null)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const {
@@ -1542,6 +1548,7 @@ export default function AccountDetailPage() {
             }
           />
           <LoanTermsSection
+            key={account.id}
             accountId={account.id}
             currency={account.currency}
             dateLocale={dateLocale}
